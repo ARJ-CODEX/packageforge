@@ -1,0 +1,12 @@
+[package]
+name = "packageforge-scan"
+version = "1.0.0"
+edition = "2021"
+description = "PackageForge cache and package-status scanner by A.R.J"
+license-file = "../LICENSE"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

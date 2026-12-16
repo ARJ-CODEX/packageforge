@@ -1,0 +1,95 @@
+{
+  "author": "A.R.J",
+  "build": {
+    "appId": "com.arj.packageforge",
+    "asar": true,
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libdrm2",
+        "libgbm1",
+        "libasound2",
+        "apt",
+        "dpkg",
+        "policykit-1"
+      ]
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "extraResources": [
+      {
+        "from": "bin/packageforge-scan",
+        "to": "packageforge-scan"
+      }
+    ],
+    "files": [
+      "main.js",
+      "preload.js",
+      "core.js",
+      "index.html",
+      "style.css",
+      "app.js",
+      "guide.js",
+      "icon-192.png",
+      "icon-512.png",
+      "LICENSE",
+      "GUIDE.md"
+    ],
+    "linux": {
+      "artifactName": "PackageForge-${version}-linux-${arch}.${ext}",
+      "category": "System",
+      "description": "PackageForge by A.R.J: Ubuntu package helper with installed packages, updates information, search, sizes, orphan and cache analysis, and preview-first confirmed changes. https://github.com/ARJ-CODEX",
+      "desktop": {
+        "entry": {
+          "Categories": "System;Utility;PackageManager;",
+          "Comment": "Ubuntu package helper by A.R.J",
+          "Keywords": "package;apt;dpkg;ubuntu;updates;cleanup;",
+          "Name": "PackageForge",
+          "StartupWMClass": "PackageForge"
+        }
+      },
+      "icon": "icon-512.png",
+      "maintainer": "A.R.J <ARJ-CODEX@users.noreply.github.com>",
+      "syncDesktopName": true,
+      "synopsis": "Ubuntu package helper: inspect, update, and clean up safely by A.R.J.",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "AppImage"
+        },
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "deb"
+        }
+      ]
+    },
+    "productName": "PackageForge"
+  },
+  "description": "PackageForge by A.R.J: Ubuntu package helper with preview-first confirmed changes.",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "homepage": "https://github.com/ARJ-CODEX",
+  "main": "main.js",
+  "name": "packageforge",
+  "private": true,
+  "scripts": {
+    "bench": "node tools/bench.mjs",
+    "dist:linux": "electron-builder --linux AppImage deb --x64",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "version": "1.0.0"
+}

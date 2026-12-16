@@ -1,0 +1,176 @@
+# PackageForge User Guide
+
+PackageForge by A.R.J is a native Ubuntu and Linux desktop application
+(AppImage and .deb) that helps you understand and safely manage the packages
+on a Debian-style system. It shows installed packages, available updates,
+package sizes, orphaned automatic packages, residual configuration, and the
+downloaded package cache. Every change is previewed first and needs your
+explicit confirmation.
+
+Official GitHub: https://github.com/ARJ-CODEX
+
+## Safety model, in one page
+
+- Reading package information never changes your system and never needs a
+  password.
+- Any install, removal, purge, upgrade, cleanup, hold, or mark change is
+  first turned into a plan. The plan shows the exact command, a simulation
+  of what the system tools would do (where simulation is supported), and
+  warnings about extra packages or deleted configuration.
+- Nothing runs until you tick the confirmation box and press the confirm
+  button. The change then runs through the system administrator prompt
+  (pkexec), which asks for your password in a system dialog. PackageForge
+  never asks for, sees, or stores your password, and never runs a silent
+  privileged command.
+- If the administrator prompt is not available on your system, PackageForge
+  refuses to run the change itself and shows the exact command you can run
+  in a terminal instead.
+- Plans expire after five minutes and can be used once, so a preview can
+  never be executed against a system state that has since changed.
+- Essential and protected packages (for example the package tools
+  themselves, the C library, and the init system) cannot be removed or
+  purged from PackageForge, and a plan is refused if its simulation shows
+  a protected package would be removed as a side effect.
+
+## Overview
+
+The Overview shows the operating system, kernel, installed package count,
+manual and automatic counts, held packages, total installed size, residual
+configuration count, upgradable count from the package lists already on the
+system, downloaded cache size, package-list freshness, whether a reboot is
+pending, older installed kernels, and the largest installed packages.
+
+Package lists can be old or empty on a fresh system. The upgradable count
+and search results only reflect the lists already downloaded; use
+"Refresh package lists" in Updates to download current lists. Refreshing
+lists changes no installed package.
+
+## Installed packages
+
+Search by name, description, or section. Filter by all, installed, manual,
+automatic, held, or residual configuration. Sort by name, size, or section.
+Sizes are the installed size reported by the package database; shared files
+and filesystem overhead mean real disk use differs slightly.
+
+Select a package to see its version, architecture, section, priority, mark,
+hold state, candidate version, dependencies, installed reverse dependencies,
+and full description. From the detail view you can plan an upgrade, removal,
+purge, hold or release, or mark change. Protected packages show why removal
+is refused.
+
+Manual packages are ones you (or the installer) asked for directly.
+Automatic packages were pulled in as dependencies. Marking a package manual
+protects it from orphan cleanup; marking it automatic allows a later orphan
+cleanup to remove it if nothing depends on it.
+
+## Search available packages
+
+Type at least two characters and press Search. Results come from the
+package lists already on the system, so refresh the lists first if results
+look empty or old. Open a result to see its description and candidate
+version, then plan an installation. The installation preview lists every
+dependency that would be installed with it.
+
+## Updates
+
+Updates lists packages with a newer candidate version in the local lists,
+with the installed and candidate versions, plus a simulation summary of a
+full upgrade. You can refresh the package lists, upgrade everything, or
+upgrade one package. A standard upgrade never removes packages to satisfy
+dependencies; if some packages are held back, the simulation summary says
+how many were not upgraded.
+
+## Cleanup analysis
+
+Cleanup is analysis first, action second:
+
+- Orphaned automatic packages are found by simulating the system orphan
+  cleanup, so the list is exactly what the system tools propose. Review it:
+  a tool you use directly but never installed by name can be marked
+  automatic and appear here. Mark such a package manual instead of removing
+  it.
+- Residual configuration belongs to packages already removed; purging it
+  deletes their remaining system configuration files only.
+- The downloaded package cache holds .deb files kept after installation.
+  Clearing it frees space and does not affect installed packages, but a
+  later reinstall needs a new download. Clearing only obsolete files keeps
+  current versions cached.
+- Older kernels are listed for information. PackageForge never plans kernel
+  removal on its own; keep at least the running kernel and one fallback.
+
+Each cleanup action shows its exact command and, where supported, a
+simulation before you confirm.
+
+## History
+
+History shows recent package transactions recorded by the system: dates and
+installed, upgraded, removed, or purged packages. Command lines are not
+shown.
+
+## Export
+
+"Export report" on the Overview saves a JSON report of installed packages
+(name, version, architecture, size, status, mark, hold) to a file you
+choose. The report stays on your computer; PackageForge sends nothing over
+the network by itself. Network use happens only inside the system package
+tools when you confirm a list refresh, install, or upgrade.
+
+## Pro and sponsor
+
+The free application is complete for package inspection and safe,
+preview-first changes. A Pro and sponsor path is planned in the
+architecture (feature entitlements and license-key activation), but no
+payment, checkout, wallet, or license activation is active in this release,
+and no feature is blocked waiting for it. Sponsor details will be published
+by A.R.J when they exist; nothing in this build asks for payment.
+
+## Accessibility and display
+
+- The hamburger button opens and closes the menu at any window size; on
+  narrow windows the menu overlays the content with a scrim.
+- A Back button appears after you move between sections.
+- Reduce motion is available in the menu and also follows your system
+  reduced-motion preference.
+- Large text is available in the menu. Text wraps instead of overflowing,
+  and tables scroll horizontally on narrow windows rather than squeezing
+  text.
+- All controls are reachable by keyboard with a visible focus outline, and
+  dialogs can be closed with Escape.
+
+## Troubleshooting
+
+- Search finds nothing: the local package lists may be empty or old.
+  Refresh the lists in Updates, then search again.
+- "Administrator prompt is not available": your system has no pkexec.
+  PackageForge will not fall back to a silent privileged command. Run the
+  exact command shown, in a terminal, if you agree with it.
+- Authorization was cancelled: nothing was changed. Create the preview
+  again when you are ready.
+- A plan expired: previews last five minutes on purpose. Create a new
+  preview so the current system state is simulated again.
+- Simulation failed: the system tools could not plan the change, often
+  because of held or broken packages. PackageForge creates no plan in that
+  case. Read the message shown, fix the underlying package state with your
+  usual tools, then retry.
+- Another package tool is running: system package tools lock the database.
+  Close the other tool or wait for it to finish, then refresh.
+
+## Limitations
+
+- PackageForge works with Debian-style package systems (Ubuntu and
+  relatives). It does not manage other package formats or application
+  stores.
+- Update and search information is only as fresh as the local package
+  lists.
+- Installed sizes come from package metadata and are approximate.
+- Builds are unsigned; no trusted Linux signing identity is claimed.
+  Verify the published SHA256 checksums before installing.
+- PackageForge is a helper, not a replacement for backups. Before large
+  removals or upgrades, make sure you have a way back.
+
+## License and credit
+
+Proprietary A.R.J License. See LICENSE. A verified bug reporter may opt in
+to be credited by chosen display name and GitHub profile as a development
+contributor; A.R.J remains the owner. See CONTRIBUTING.md and
+CONTRIBUTORS.md.

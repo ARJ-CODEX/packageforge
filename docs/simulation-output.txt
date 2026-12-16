@@ -1,0 +1,18 @@
+PackageForge simulation, 2026-12-16T10:24:07.115Z
+node v24.22.1, platform linux x64
+list installed (dpkg-query, real data): 216 ms — 834 packages parsed, exit 0
+marks (manual/auto/held): 10817 ms — {"installedCount":829,"residualCount":1,"totalSizeBytes":3248250880,"manualCount":163,"autoCount":666,"heldCount":0,"essentialCount":22,"totalSize":"3.0 GB"}
+filter + sort like the Installed view: 215 ms — 594 matches for "lib", largest libllvm23 146 MB
+search available (apt-cache, local lists): 9090 ms — 301 results (cap 300 shown), exit 0
+updates check (apt list --upgradable): 7600 ms — 177 upgradable in local lists
+orphan analysis (apt-get --simulate autoremove): 14813 ms — 1 orphan(s), 190 KB: libwmflite-0.2-7
+cache analysis (Rust scanner): 271 ms — 408 .deb files, 438 MB
+residual configuration: 0 ms — 1: graphicsmagick
+cleanup preview plan (no execution): 1 ms — ok=true, command="pkexec apt-get autoremove -y -oDpkg::Options::=--force-confold"
+install preview plan for a real candidate (no execution): 19096 ms — plan ok=true, simulation exit 0, {"upgraded":0,"newlyInstalled":1,"toRemove":0,"notUpgraded":177}
+protected removal refused: 0 ms — apt remove ok=false (apt is essential or protected. PackageForge will not remove it.); dpkg purge ok=false
+hostile inputs refused: 0 ms — 7/7 package attacks refused, 3/3 search attacks refused
+offline / list freshness state: 3 ms — 32 package list file(s) present; search/updates work offline from local lists, refresh needs network
+history parse (command lines dropped): 23 ms — 12 transactions, commandline leaked: false
+memory: rss 66 MB, heapUsed 8 MB
+simulation complete: no package was installed, removed, or executed with privileges

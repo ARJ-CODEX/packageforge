@@ -1,0 +1,12 @@
+PackageForge Rust measurement, 2026-12-16T10:11:44.636Z
+cache dir: /var/cache/apt/archives, status file: /var/lib/dpkg/status (859732 bytes)
+Node cache scan : median 18.04 ms, min 4.17 ms, max 99.99 ms (n=30)
+Rust cache scan : median 18.97 ms, min 7.15 ms, max 172.22 ms (n=30)
+  results: {"files":408,"bytes":459315448} {"total":true,"bytes":459315448,"files":408}
+Node status parse: median 5.02 ms, min 4.06 ms, max 75.60 ms (n=30)
+Rust status parse: median 10.91 ms, min 4.25 ms, max 73.83 ms (n=30)
+  results: {"installed":793,"residual":1,"totalKiB":3126593} {"installed":793,"residual":1,"totalKiB":3126593}
+Node cache scan (async, non-blocking): median 13.07 ms (n=30)
+cache speedup vs async Node (Node/Rust median): 0.69x
+cache speedup vs sync Node (Node/Rust median): 0.95x
+status speedup (Node/Rust median): 0.46x

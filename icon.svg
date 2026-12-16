@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- PackageForge icon by A.R.J: glossy black frame, gold-taped red package, gold-ringed red seal. Transparent outside the frame. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2a34"/>
+      <stop offset="1" stop-color="#08080b"/>
+    </linearGradient>
+  </defs>
+  <rect x="46" y="46" width="932" height="932" rx="205" fill="url(#body)" stroke="#e8b93e" stroke-width="16"/>
+  <rect x="77" y="77" width="870" height="870" rx="176" fill="none" stroke="#e0232e" stroke-width="7"/>
+  <polygon points="512,258 773,406 512,554 251,406" fill="#e8b93e"/>
+  <polygon points="251,406 512,554 512,861 251,713" fill="#92101a"/>
+  <polygon points="512,554 773,406 773,713 512,861" fill="#e0232e"/>
+  <polygon points="459,287 565,287 565,525 459,525" fill="#ffcd50"/>
+  <polygon points="459,525 565,525 565,832 512,861 459,832" fill="#c99420"/>
+  <circle cx="716" cy="690" r="90" fill="#e0232e" stroke="#ffcd50" stroke-width="12"/>
+  <polyline points="673,692 703,728 763,654" fill="none" stroke="#ffcd50" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
