@@ -66,3 +66,56 @@ with solutions, recorded for reuse in later applications.
     ENOSPC because /tmp is a 512 MB tmpfs here. Solution: build with
     `TMPDIR` pointed at a workspace directory. The AppImage had already
     built, which made the failure look format-specific when it was not.
+
+## Back law (2026-12-17)
+
+- **Lesson:** PackageForge closed its window with no Stay/Exit question, so a stray
+  close could discard unsaved work or stop a running operation silently, and
+  child-process cleanup on quit was fire-and-forget.
+- **Fix:** the main process intercepts window `close` (`back-law.js`),
+  asks Stay / Exit (stronger wording when the renderer reports unsaved
+  changes or running work, or the main process knows work is running), and
+  after a confirmed Exit runs cleanup and awaits it (SIGTERM, bounded wait,
+  then SIGKILL for survivors) so no zombie/orphaned processes remain.
+  Internal Back/navigation is immediate unless unsaved data or a running
+  operation would be lost. Smoke/simulation runs bypass the prompt.
+- **Reuse:** keep the renderer dirty/running report honest whenever a new
+  editor or long operation is added, and cover the guard with
+  `tests/back-law.test.mjs`.
+
+## Similar-bugs audit (2026-12-17)
+
+- **Spawn wrappers settled only on `close` and killed only the direct
+  child.** apt/pkexec grandchildren inheriting the pipes could hang a
+  plan past its timeout and survive quit as orphans. Fix: shared
+  `run-child.js` process-group runner with exit-grace settle and group
+  kill on timeout/quit, covered by real grandchild-pipe tests.
+- **Exit code 0 is not read-back verification.** A plan was reported
+  complete without re-checking package state. Fix: after execution,
+  re-read installed state and verify every planned package (and every
+  simulated removal/install for autoremove/upgrade, and an empty cache
+  for cache-clean) via `core.verifyPlanOutcome`; a mismatch is reported
+  as failure with the exact packages. Actions whose outcome cannot be
+  proven from state (list refresh, autoclean) honestly report
+  `verified: null`.
+- **CSP check:** no inline style attributes existed; meter widths were
+  already set through CSSOM `style.width`, which `style-src 'self'`
+  allows. A regression test now keeps it that way.
+
+## Visual overflow audit (2026-12-17)
+
+- **Kernel version strings overflowed bar rows at 800px (2026-12-17 overflow audit).**
+  The fixed 104px last column of `.bar-row` clipped long version strings in
+  Overview/Cleanup kernel rows (6/75 checks failed). Solution:
+  `overflow-wrap:anywhere` on card/bar-row/modal text, `min-width:0` on
+  grid/bar-row/kv children, bar-row reflows to two columns under 900px,
+  tabular numbers. Regression harness: `tools/ui-overflow.js` +
+  `tools/ui-stub-preload.js` (75/75 pass after the fix).
+
+## Permanent-test audit (2026-12-17, group C)
+
+- **No main-process job claim:** plan tokens were single-use, but two
+  different plans could execute apt/pkexec concurrently (renderer
+  disabling was the only guard). Fix: synchronous main-process claim
+  taken before the plan is consumed, so a refused second plan stays
+  valid for retry and returns an honest busy error.

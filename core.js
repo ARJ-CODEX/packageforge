@@ -385,9 +385,65 @@ function simulationBlocksPlan(plan, simulation, knownPackages = null) {
   });
 }
 
+/* Read-back verification after a plan executes. Checks EVERY planned
+   package against freshly read state (never a sample of one). Returns
+   {verified: true|false|null, checked, failures[]}; verified is null when
+   the outcome cannot be proven from package state alone (list refresh,
+   autoclean), so callers must not claim more than the exit code there. */
+function verifyPlanOutcome(plan, simulation, state = {}) {
+  const action = plan && plan.action;
+  const pkgs = (plan && plan.packages) || [];
+  const byName = new Map((state.packages || []).map(p => [p.name, p]));
+  const rec = name => byName.get(name) || byName.get(baseName(name));
+  const failures = [];
+  let checked = 0;
+  const expect = (name, ok, what) => { checked++; if (!ok) failures.push(`${name} ${what}`); };
+  const simRemove = simulation && Array.isArray(simulation.remove) ? simulation.remove.map(r => r.name) : [];
+  const simInstall = simulation && Array.isArray(simulation.install) ? simulation.install.map(r => r.name) : [];
+  switch (action) {
+    case 'install': case 'upgrade-one':
+      for (const n of pkgs) expect(n, !!(rec(n) && rec(n).installed), 'is not installed');
+      break;
+    case 'remove':
+      for (const n of pkgs) expect(n, !(rec(n) && rec(n).installed), 'is still installed');
+      break;
+    case 'purge': case 'residual-purge':
+      for (const n of pkgs) expect(n, !rec(n) || (!rec(n).installed && !rec(n).residualConfig),
+        'still has installed or residual-configuration state');
+      break;
+    case 'mark-manual':
+      for (const n of pkgs) expect(n, !!(rec(n) && rec(n).mark === 'manual'), 'is not marked manual');
+      break;
+    case 'mark-auto':
+      for (const n of pkgs) expect(n, !!(rec(n) && rec(n).mark === 'auto'), 'is not marked automatic');
+      break;
+    case 'hold':
+      for (const n of pkgs) expect(n, !!(rec(n) && rec(n).held), 'is not held');
+      break;
+    case 'unhold':
+      for (const n of pkgs) expect(n, !(rec(n) && rec(n).held), 'is still held');
+      break;
+    case 'autoremove': case 'autoremove-purge':
+      for (const n of simRemove) expect(n, !(rec(n) && rec(n).installed), 'is still installed');
+      break;
+    case 'upgrade':
+      for (const n of simInstall) expect(n, !!(rec(n) && rec(n).installed), 'is not installed after upgrade');
+      break;
+    case 'cache-clean':
+      checked = 1;
+      if (state.cacheFileCount !== 0)
+        failures.push(`package cache still holds ${state.cacheFileCount} file(s)`);
+      break;
+    default:
+      return { verified: null, checked: 0, failures: [] };
+  }
+  if (!checked) return { verified: null, checked: 0, failures: [] };
+  return { verified: failures.length === 0, checked, failures };
+}
+
 module.exports = { formatBytes, clamp, escapeHtml, validatePackageName, baseName,
   validateSearchQuery, PROTECTED, isProtected, parseDpkgQuery, parseNameList,
   parseUpgradable, parseSearchResults, parseShowStanza, parsePolicy,
   parseSimulation, parseAptHistory, summarize, filterPackages, sortPackages,
   oldKernels, ACTIONS, shellQuote, commandPreview, validatePlanRequest,
-  simulationArgv, planWarnings, simulationBlocksPlan };
+  simulationArgv, planWarnings, simulationBlocksPlan, verifyPlanOutcome };

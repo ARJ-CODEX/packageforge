@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 /* Narrow bridge: named operations only. No ipcRenderer, no shell, no paths. */
 contextBridge.exposeInMainWorld('packageForge', {
+  reportExitState: state => { ipcRenderer.invoke('back-law:state', state).catch(() => {}); },
   overview: () => ipcRenderer.invoke('pf:overview'),
   installed: force => ipcRenderer.invoke('pf:installed', { force: force === true }),
   search: query => ipcRenderer.invoke('pf:search', { query: String(query == null ? '' : query) }),

@@ -1,3 +1,22 @@
+# PackageForge 1.0.1
+
+Back-law release by A.R.J. Native Linux desktop application: AppImage and
+.deb (x64), unsigned; verify downloads against SHA256SUMS.
+
+- Closing the window now asks Stay / Exit first, with stronger wording when
+  unsaved changes or a running operation would be lost.
+- Internal Back/navigation is immediate unless unsaved data or a running
+  operation is at stake, then it asks with clear Keep/Discard options.
+- A confirmed exit runs cleanup and waits for helper processes to end, so
+  no zombie or orphaned processes remain. Saved data and settings are
+  preserved.
+
+- Similar-bugs audit fixes: apt/pkexec helper processes are killed as a whole process group so no grandchild can hang a plan or outlive the app, and after a change runs, PackageForge re-reads the package state and verifies every planned package before reporting success.
+
+- Permanent-test audit: package actions now take a synchronous main-process claim, so two plans can no longer run apt/pkexec concurrently.
+
+---
+
 # PackageForge 1.0.0
 
 Ubuntu package helper by A.R.J. Native Linux desktop application:

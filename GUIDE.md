@@ -1,5 +1,7 @@
 # PackageForge User Guide
 
+Version 1.0.1. Download: https://github.com/ARJ-CODEX/packageforge/releases
+
 PackageForge by A.R.J is a native Ubuntu and Linux desktop application
 (AppImage and .deb) that helps you understand and safely manage the packages
 on a Debian-style system. It shows installed packages, available updates,
@@ -174,3 +176,7 @@ Proprietary A.R.J License. See LICENSE. A verified bug reporter may opt in
 to be credited by chosen display name and GitHub profile as a development
 contributor; A.R.J remains the owner. See CONTRIBUTING.md and
 CONTRIBUTORS.md.
+
+## Closing the app and unsaved changes
+
+Closing the PackageForge window always asks Stay or Exit first, so the app never closes by accident from its main screen. The question is stronger when there are unsaved changes or work is running, and choosing Stay leaves everything untouched. Moving between views is immediate. If a package operation (apt/pkexec) is running, the exit question warns that stopping it mid-transaction can leave packages needing repair. After you confirm Exit, PackageForge stops its own helper processes and waits for cleanup, so no zombie or orphaned processes are left behind. Your saved data and settings are preserved.

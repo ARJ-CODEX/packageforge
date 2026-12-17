@@ -146,3 +146,18 @@ body.reduced-motion *,body.reduced-motion *::before,body.reduced-motion *::after
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
 }
+
+/* Overflow hardening (2026-12-17 audit): kernel rows, card values and long
+   version strings must wrap inside their frames at narrow widths. */
+body{font-variant-numeric:lining-nums tabular-nums}
+.card,.grid>*,.bar-row>*,.kv>*{min-width:0}
+.card .big,.card .sub,.card p,.bar-row .sub,.bar-row .name,.section-title,
+.modal p,.modal h2,.notice,header h1,header p{overflow-wrap:anywhere}
+.bar-row .size{overflow-wrap:anywhere;white-space:normal}
+.pill{max-width:100%;overflow-wrap:anywhere}
+.btn{max-width:100%;overflow-wrap:anywhere}
+.toolbar>*{min-width:0}
+@media (max-width:900px){
+  .bar-row{grid-template-columns:minmax(0,1fr) 104px}
+  .bar-row .meter{grid-column:1/-1;order:3}
+}

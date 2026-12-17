@@ -12,12 +12,13 @@
    - Child processes are tracked and killed on quit; plans expire in
      five minutes and can be executed at most once. */
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { installBackLaw, killChildrenAndWait, waitUntil } = require('./back-law');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { runChild, killChildTree } = require('./run-child');
 const core = require('./core');
 
 const CACHE_DIR = '/var/cache/apt/archives';
@@ -42,29 +43,10 @@ function pkexecPath() {
 }
 
 function run(cmd, args, timeoutMs = 30000, maxOut = 8_000_000) {
-  return new Promise(resolve => {
-    let out = '', err = '', done = false, truncated = false;
-    let child;
-    try {
-      child = spawn(cmd, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
-      });
-    } catch (e) { return resolve({ code: -1, out, err: String(e), truncated }); }
-    children.add(child);
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, timeoutMs);
-    child.stdout.on('data', d => {
-      if (out.length < maxOut) out += d; else truncated = true;
-    });
-    child.stderr.on('data', d => { if (err.length < 200_000) err += d; });
-    child.on('error', e => finish(-1, String(e)));
-    child.on('close', code => finish(code == null ? -1 : code));
-    function finish(code, e) {
-      if (done) return; done = true;
-      clearTimeout(timer); children.delete(child);
-      resolve({ code, out, err: e || err, truncated });
-    }
-  });
+  // Process-group runner: apt/pkexec grandchildren cannot hold the pipes
+  // open past exit/timeout or survive quit as orphans (run-child.js).
+  return runChild(cmd, args, { timeoutMs, children, maxOut, maxErr: 200_000,
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C' } });
 }
 
 async function readText(p) { try { return await fsp.readFile(p, 'utf8'); } catch { return ''; } }
@@ -312,7 +294,18 @@ async function createPlan(action, packages) {
     pkexecAvailable: Boolean(pkexecPath()), expiresAt: record.expiresAt };
 }
 
+let executeBusy = false;
 async function executePlan(planId) {
+  // Main-process job claim (not renderer-only): two different plans must
+  // never run apt/pkexec concurrently. Claimed synchronously, before the
+  // plan is consumed, so a refused second plan stays valid for retry.
+  if (executeBusy) return { ok: false, busy: true,
+    error: 'Another package operation is already running. Wait for it to finish, then confirm this preview again.' };
+  executeBusy = true;
+  try { return await executePlanClaimed(planId); }
+  finally { executeBusy = false; }
+}
+async function executePlanClaimed(planId) {
   if (typeof planId !== 'string' || !/^[0-9a-f-]{36}$/.test(planId))
     return { ok: false, error: 'Invalid plan.' };
   const record = plans.get(planId);
@@ -332,10 +325,25 @@ async function executePlan(planId) {
   plans.delete(planId);
   const r = await run(pkexec, record.plan.argv, 30 * 60 * 1000, 400_000);
   installedCache = null; cleanupCache = null; upgradeSimCache = null;
-  return { ok: r.code === 0, code: r.code,
+  // Read-back verification: re-read the package state and check every
+  // planned package (never only the first) before claiming success.
+  let verification = null;
+  if (r.code === 0) {
+    try {
+      const state = {};
+      if (record.plan.action === 'cache-clean') state.cacheFileCount = (await cacheScan()).fileCount;
+      else if (record.plan.action !== 'update' && record.plan.action !== 'cache-autoclean')
+        state.packages = (await collectInstalled(true)).packages;
+      verification = core.verifyPlanOutcome(record.plan, record.simulation, state);
+    } catch { verification = { verified: null, checked: 0, failures: [] }; }
+  }
+  const verifyFailed = verification && verification.verified === false;
+  return { ok: r.code === 0 && !verifyFailed, code: r.code, verification,
     output: `${r.out}\n${r.err}`.trim().slice(-6000),
-    error: r.code === 0 ? '' :
-      (r.code === 126 || r.code === 127
+    error: verifyFailed
+      ? `The command reported success, but reading the package state back shows the change did not fully apply: ${verification.failures.join('; ')}. Review the output before retrying.`
+      : r.code === 0 ? ''
+      : (r.code === 126 || r.code === 127
         ? 'Administrator authorization was cancelled or refused. Nothing was changed by PackageForge.'
         : `The command finished with exit code ${r.code}. Read the output below before retrying.`) };
 }
@@ -372,6 +380,22 @@ function handle(channel, fn) {
   });
 }
 
+/* Back law (2026-12-17): closing the window asks Stay / Exit first,
+   with stronger wording while work is running; a confirmed exit runs
+   cleanup and waits for it, leaving no zombie processes. */
+let backLawBusy = 0;
+function backLawTrack(fn) {
+  backLawBusy++;
+  return Promise.resolve().then(fn).finally(() => { backLawBusy--; });
+}
+const backLaw = installBackLaw({
+  app, dialog, ipcMain, appName: 'PackageForge',
+  runningDetail: 'A package operation (apt/pkexec) is running. Stopping it mid-transaction can leave packages needing repair (for example: sudo dpkg --configure -a).',
+  getRunning: () => backLawBusy > 0,
+  cleanup: async () => {
+    await killChildrenAndWait(children); plans.clear();
+  },
+});
 function createWindow() {
   const smokeSize = process.env.PACKAGEFORGE_SMOKE === '1' &&
     /^\d+x\d+$/.test(process.env.PACKAGEFORGE_SMOKE_SIZE || '')
@@ -391,6 +415,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  backLaw.guard(win);
   win.loadFile(path.join(__dirname, 'index.html'));
   if (process.env.PACKAGEFORGE_SMOKE === '1') {
     win.webContents.once('did-finish-load', async () => {
@@ -518,7 +543,7 @@ else {
     handle('pf:history', async () => ({ ok: true,
       entries: core.parseAptHistory(await readText(HISTORY_FILE)) }));
     handle('pf:plan-create', p => createPlan(p.action, p.packages));
-    handle('pf:plan-execute', p => executePlan(p.planId));
+    handle('pf:plan-execute', p => backLawTrack(() => executePlan(p.planId)));
     handle('pf:export', () => exportReport());
     handle('pf:open-homepage', async () => {
       await shell.openExternal('https://github.com/ARJ-CODEX');
@@ -529,7 +554,7 @@ else {
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
-    for (const child of children) { try { child.kill('SIGKILL'); } catch {} }
+    for (const child of children) killChildTree(child, 'SIGKILL');
     children.clear(); plans.clear();
   });
 }
