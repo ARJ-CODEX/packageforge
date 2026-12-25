@@ -1,6 +1,6 @@
 # PackageForge User Guide
 
-Version 1.0.1. Download: https://github.com/ARJ-CODEX/packageforge/releases
+Version 1.0.2. Download: https://github.com/ARJ-CODEX/packageforge/releases
 
 PackageForge by A.R.J is a native Ubuntu and Linux desktop application
 (AppImage and .deb) that helps you understand and safely manage the packages
@@ -27,8 +27,10 @@ Official GitHub: https://github.com/ARJ-CODEX
 - If the administrator prompt is not available on your system, PackageForge
   refuses to run the change itself and shows the exact command you can run
   in a terminal instead.
-- Plans expire after five minutes and can be used once, so a preview can
-  never be executed against a system state that has since changed.
+- Plans expire after five minutes and can be used once. Immediately before
+  a confirmed plan runs, its simulation is checked again; if the system
+  state has changed since the preview, the plan is refused and a new
+  preview is required instead of executing something you never saw.
 - Essential and protected packages (for example the package tools
   themselves, the C library, and the init system) cannot be removed or
   purged from PackageForge, and a plan is refused if its simulation shows

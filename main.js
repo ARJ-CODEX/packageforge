@@ -18,6 +18,7 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 const { runChild, killChildTree } = require('./run-child');
 const core = require('./core');
 
@@ -50,31 +51,75 @@ function run(cmd, args, timeoutMs = 30000, maxOut = 8_000_000) {
 }
 
 async function readText(p) { try { return await fsp.readFile(p, 'utf8'); } catch { return ''; } }
+/* Read at most the last maxBytes of a file (apt history can grow without
+   bound; only recent entries are shown). A cut first line is harmless:
+   the parser ignores text before the first Start-Date. */
+async function readTextTail(p, maxBytes) {
+  try {
+    const handle = await fsp.open(p, 'r');
+    try {
+      const { size } = await handle.stat();
+      const start = Math.max(0, size - maxBytes);
+      const buf = Buffer.alloc(size - start);
+      await handle.read(buf, 0, buf.length, start);
+      return buf.toString('utf8');
+    } finally { await handle.close(); }
+  } catch { return ''; }
+}
+
+/* Cache generation: bumped after every executed plan so a data collection
+   that started before the change cannot repopulate the caches with
+   pre-change state after they were cleared. */
+let stateGeneration = 0;
+let installedInFlight = null;
 
 /* ---- data collection (all read-only) ---- */
-async function collectInstalled(force = false) {
-  if (!force && installedCache && Date.now() - installedCache.at < 30_000) return installedCache.data;
-  const fmt = '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${db:Status-Abbrev}\t${Section}\t${Priority}\t${Essential}\t${binary:Summary}\n';
-  const [query, manual, auto, held] = await Promise.all([
-    run('dpkg-query', ['-W', `-f=${fmt}`], 60000),
-    run('apt-mark', ['showmanual'], 30000),
-    run('apt-mark', ['showauto'], 30000),
-    run('apt-mark', ['showhold'], 30000),
-  ]);
-  const packages = core.parseDpkgQuery(query.out);
-  const manualSet = core.parseNameList(manual.out);
-  const autoSet = core.parseNameList(auto.out);
-  const heldSet = core.parseNameList(held.out);
-  for (const p of packages) {
-    p.mark = manualSet.has(p.name) ? 'manual' : autoSet.has(p.name) ? 'auto' : '';
-    p.held = heldSet.has(p.name);
-    p.protected = core.isProtected(p);
-  }
-  const data = { packages, manualSet, autoSet, heldSet,
-    summary: core.summarize(packages, manualSet, autoSet, heldSet),
-    queryOk: query.code === 0 };
-  installedCache = { at: Date.now(), data };
-  return data;
+function collectInstalled(force = false) {
+  if (!force && installedCache && Date.now() - installedCache.at < 30_000)
+    return Promise.resolve(installedCache.data);
+  // Share one in-flight collection: refresh spam must not spawn parallel
+  // dpkg-query/apt-mark sets, and every caller sees the same snapshot.
+  if (installedInFlight && installedInFlight.generation === stateGeneration)
+    return installedInFlight.promise;
+  const generation = stateGeneration;
+  const promise = (async () => {
+    try {
+      // binary:Package carries the :arch qualifier on multi-arch systems,
+      // so same-name packages for two architectures stay distinct records
+      // instead of overwriting each other in name-keyed maps.
+      const fmt = '${binary:Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${db:Status-Abbrev}\t${Section}\t${Priority}\t${Essential}\t${binary:Summary}\n';
+      const [query, manual, auto, held] = await Promise.all([
+        run('dpkg-query', ['-W', `-f=${fmt}`], 60000),
+        run('apt-mark', ['showmanual'], 30000),
+        run('apt-mark', ['showauto'], 30000),
+        run('apt-mark', ['showhold'], 30000),
+      ]);
+      const packages = core.parseDpkgQuery(query.out);
+      const manualSet = core.parseNameList(manual.out);
+      const autoSet = core.parseNameList(auto.out);
+      const heldSet = core.parseNameList(held.out);
+      for (const p of packages) {
+        p.mark = manualSet.has(p.name) ? 'manual' : autoSet.has(p.name) ? 'auto' : '';
+        p.held = heldSet.has(p.name);
+        p.protected = core.isProtected(p);
+      }
+      const data = { packages, manualSet, autoSet, heldSet,
+        summary: core.summarize(packages, manualSet, autoSet, heldSet),
+        // A truncated package list is not a complete one: never present
+        // it as such, and never build a plan on partial protected checks.
+        queryOk: query.code === 0 && !query.truncated,
+        truncated: Boolean(query.truncated),
+        marksOk: manual.code === 0 && auto.code === 0 && held.code === 0 &&
+          !manual.truncated && !auto.truncated && !held.truncated };
+      if (generation === stateGeneration) installedCache = { at: Date.now(), data };
+      return data;
+    } finally {
+      if (installedInFlight && installedInFlight.promise === promise)
+        installedInFlight = null;
+    }
+  })();
+  installedInFlight = { promise, generation };
+  return promise;
 }
 
 async function cacheScan() {
@@ -89,11 +134,15 @@ async function cacheScan() {
         try {
           const row = JSON.parse(line);
           if (row.total) total = row;
-          else if (typeof row.name === 'string' && Number.isFinite(row.bytes)) files.push(row);
+          else if (typeof row.name === 'string' && Number.isFinite(row.bytes) && row.bytes >= 0)
+            files.push({ name: row.name.slice(0, 300), bytes: row.bytes,
+              mtimeMs: Number.isFinite(row.mtimeMs) ? row.mtimeMs : 0 });
         } catch {}
       }
-      if (total) return { files: files.slice(0, 1000), totalBytes: total.bytes,
-        fileCount: total.files, engine: 'rust' };
+      if (total && Number.isFinite(total.bytes) && total.bytes >= 0 &&
+          Number.isFinite(total.files) && total.files >= 0)
+        return { files: files.slice(0, 1000), totalBytes: total.bytes,
+          fileCount: total.files, engine: 'rust' };
     }
   }
   // Node fallback: asynchronous, symlinks never followed.
@@ -146,7 +195,9 @@ async function listsState() {
     const names = await fsp.readdir(LISTS_DIR);
     const lists = names.filter(n => n.endsWith('_Packages') || n.endsWith('_Release') || n.endsWith('_InRelease'));
     let newest = 0;
-    for (const name of lists.slice(0, 200)) {
+    // Stat every list file (bounded): slicing an arbitrary readdir order
+    // could miss the newest file and report stale freshness.
+    for (const name of lists.slice(0, 5000)) {
       try { newest = Math.max(newest, (await fsp.stat(path.join(LISTS_DIR, name))).mtimeMs); } catch {}
     }
     return { listCount: lists.length, newestMs: newest || null };
@@ -174,7 +225,8 @@ async function overview() {
     lists, upgradableCount: updates.length, rebootRequired,
     oldKernels: core.oldKernels(installed.packages, os.release()),
     largest, pkexecAvailable: Boolean(pkexecPath()),
-    queryOk: installed.queryOk,
+    queryOk: installed.queryOk, marksOk: installed.marksOk,
+    updatesOk: upgradable.code === 0 && !upgradable.truncated,
   };
 }
 
@@ -183,21 +235,27 @@ async function updates() {
   // seconds on a loaded system, so it is fetched separately and never
   // blocks the list.
   const list = await run('apt', ['list', '--upgradable'], 60000);
-  return { updates: core.parseUpgradable(list.out), lists: await listsState() };
+  if (list.code !== 0)
+    return { ok: false, error: `The update list could not be read: ${(list.err || list.out).trim().slice(-400) || 'apt failed'}` };
+  return { ok: true, updates: core.parseUpgradable(list.out), lists: await listsState() };
 }
 let upgradeSimCache = null;
 async function upgradeSimulation() {
   if (upgradeSimCache && Date.now() - upgradeSimCache.at < 60_000) return upgradeSimCache.data;
+  const generation = stateGeneration;
   const sim = await run('apt-get', ['--simulate', 'upgrade'], 180000);
   const data = { simulation: core.parseSimulation(sim.out),
-    simulationError: sim.code === 0 ? '' : (sim.err || sim.out).trim().slice(-600) };
-  upgradeSimCache = { at: Date.now(), data };
+    simulationError: sim.code === 0 && !sim.truncated ? ''
+      : sim.truncated ? 'The simulation output was too large to read completely.'
+      : (sim.err || sim.out).trim().slice(-600) };
+  if (generation === stateGeneration) upgradeSimCache = { at: Date.now(), data };
   return data;
 }
 
 let cleanupCache = null;
 async function cleanupAnalysis(force = false) {
   if (!force && cleanupCache && Date.now() - cleanupCache.at < 60_000) return cleanupCache.data;
+  const generation = stateGeneration;
   const [installed, cache, autoSim] = await Promise.all([
     collectInstalled(),
     cacheScan(),
@@ -212,12 +270,14 @@ async function cleanupAnalysis(force = false) {
   });
   const data = {
     orphans, orphanBytes: orphans.reduce((a, o) => a + o.sizeBytes, 0),
-    simulationError: autoSim.code === 0 ? '' : (autoSim.err || autoSim.out).trim().slice(-600),
+    simulationError: autoSim.code === 0 && !autoSim.truncated ? ''
+      : autoSim.truncated ? 'The orphan simulation output was too large to read completely, so this list may be incomplete.'
+      : (autoSim.err || autoSim.out).trim().slice(-600),
     residual: installed.packages.filter(p => p.residualConfig),
     cache, oldKernels: core.oldKernels(installed.packages, os.release()),
     runningKernel: os.release(),
   };
-  cleanupCache = { at: Date.now(), data };
+  if (generation === stateGeneration) cleanupCache = { at: Date.now(), data };
   return data;
 }
 
@@ -226,6 +286,8 @@ async function search(query) {
   const installed = await collectInstalled();
   const byName = new Map(installed.packages.map(p => [p.name, p]));
   const r = await run('apt-cache', ['search', '--', query.trim()], 60000);
+  if (r.code !== 0)
+    return { ok: false, error: `Search failed: ${(r.err || r.out).trim().slice(-400) || 'apt-cache failed'}` };
   const parsed = core.parseSearchResults(r.out, 301);
   const rows = parsed.slice(0, 300).map(row => {
     const rec = byName.get(row.name);
@@ -257,6 +319,8 @@ async function detail(name) {
 /* ---- plans ---- */
 async function createPlan(action, packages) {
   const installed = await collectInstalled();
+  if (!installed.queryOk)
+    return { ok: false, error: 'The package database could not be read completely, so no plan was created. Protected-package checks need the full list.' };
   const byName = new Map(installed.packages.map(p => [p.name, p]));
   const plan = core.validatePlanRequest(action, packages, byName);
   if (!plan.ok) return plan;
@@ -265,6 +329,8 @@ async function createPlan(action, packages) {
   if (simArgv) {
     const r = await run(simArgv[0], simArgv.slice(1), 120000);
     simulation = core.parseSimulation(r.out);
+    if (r.truncated)
+      return { ok: false, error: 'The simulation output was too large to read completely, so no plan was created. A partial simulation cannot prove a protected package is safe.' };
     if (r.code !== 0) {
       simulationError = (r.err || r.out).trim().slice(-800) ||
         'The system tools could not simulate this change.';
@@ -286,6 +352,10 @@ async function createPlan(action, packages) {
   const id = crypto.randomUUID();
   const record = { id, plan, simulation, cacheInfo, createdAt: Date.now(),
     expiresAt: Date.now() + PLAN_TTL_MS, used: false };
+  // Bound the plan store: drop expired plans and evict the oldest beyond
+  // a small cap, so repeated previews cannot grow it without limit.
+  for (const [pid, rec] of plans) if (Date.now() > rec.expiresAt) plans.delete(pid);
+  while (plans.size >= 32) plans.delete(plans.keys().next().value);
   plans.set(id, record);
   return { ok: true, planId: id, label: plan.label, danger: plan.danger,
     packages: plan.packages, command: plan.command, terminalCommand: plan.terminalCommand,
@@ -321,9 +391,35 @@ async function executePlanClaimed(planId) {
       error: 'The system administrator prompt (pkexec) is not available on this system, so PackageForge will not run the change itself. You can run the exact command in a terminal instead.',
       terminalCommand: record.plan.terminalCommand };
   }
+  // Re-simulate immediately before running: the preview may be up to five
+  // minutes old and the system state (or package lists) may have changed
+  // underneath it. If the change set differs from what was confirmed, or
+  // now touches a protected package, refuse and ask for a fresh preview
+  // instead of executing something the user never saw.
+  const simArgv = core.simulationArgv(record.plan);
+  if (simArgv) {
+    const [installedNow, r] = await Promise.all([
+      collectInstalled(true),
+      run(simArgv[0], simArgv.slice(1), 120000),
+    ]);
+    const names = rows => new Set((rows || []).map(x => core.baseName(x.name)));
+    const sameSet = (a, b) => a.size === b.size && [...a].every(n => b.has(n));
+    const fresh = core.parseSimulation(r.out);
+    const byNameNow = new Map(installedNow.packages.map(p => [p.name, p]));
+    const changed = r.code !== 0 || r.truncated || !installedNow.queryOk ||
+      core.simulationBlocksPlan(record.plan, fresh, byNameNow) ||
+      !sameSet(names(fresh.install), names(record.simulation && record.simulation.install)) ||
+      !sameSet(names(fresh.remove), names(record.simulation && record.simulation.remove));
+    if (changed) {
+      plans.delete(planId);
+      return { ok: false, error: 'The system state changed since this preview was created, so PackageForge did not run it. Create a new preview and review the updated simulation.' };
+    }
+    record.simulation = fresh;
+  }
   record.used = true;
   plans.delete(planId);
   const r = await run(pkexec, record.plan.argv, 30 * 60 * 1000, 400_000);
+  stateGeneration++;
   installedCache = null; cleanupCache = null; upgradeSimCache = null;
   // Read-back verification: re-read the package state and check every
   // planned package (never only the first) before claiming success.
@@ -349,27 +445,44 @@ async function executePlanClaimed(planId) {
 }
 
 async function exportReport() {
-  const installed = await collectInstalled();
-  const report = {
-    generatedBy: 'PackageForge by A.R.J', generatedAt: new Date().toISOString(),
-    os: (await overview()).osName, summary: installed.summary,
-    packages: installed.packages.map(p => ({ name: p.name, version: p.version,
-      arch: p.arch, sizeBytes: p.sizeBytes, status: p.status, mark: p.mark, held: p.held })),
-  };
   const choice = await dialog.showSaveDialog(win, {
     title: 'Export package report', defaultPath: 'packageforge-report.json',
     filters: [{ name: 'JSON', extensions: ['json'] }],
   });
   if (choice.canceled || !choice.filePath) return { ok: false, error: 'Export cancelled.' };
-  await fsp.writeFile(choice.filePath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  // Collect after the dialog so the report is fresh, not as old as the
+  // time the dialog sat open.
+  const installed = await collectInstalled();
+  const osRelease = await readText('/etc/os-release');
+  const report = {
+    generatedBy: 'PackageForge by A.R.J', generatedAt: new Date().toISOString(),
+    os: (osRelease.match(/^PRETTY_NAME="?([^"\n]+)/m) || [])[1] || 'Linux',
+    summary: installed.summary,
+    packages: installed.packages.map(p => ({ name: p.name, version: p.version,
+      arch: p.arch, sizeBytes: p.sizeBytes, status: p.status, mark: p.mark, held: p.held })),
+  };
+  // Atomic write: a failed write (full disk, interrupted) must not destroy
+  // a previous report at the chosen path. Temp file in the same directory,
+  // then rename over the target; clean the temp up on failure.
+  const tmpPath = path.join(path.dirname(choice.filePath),
+    `.packageforge-report-${crypto.randomUUID()}.tmp`);
+  try {
+    await fsp.writeFile(tmpPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+    await fsp.rename(tmpPath, choice.filePath);
+  } catch (e) {
+    await fsp.unlink(tmpPath).catch(() => {});
+    return { ok: false, error: `Export failed: ${String(e && e.message || e).slice(0, 300)}` };
+  }
   return { ok: true, path: choice.filePath };
 }
 
 /* ---- window and IPC ---- */
+const INDEX_URL = pathToFileURL(path.join(__dirname, 'index.html')).href;
 function senderIsOurs(event) {
   try {
-    const url = event.senderFrame && event.senderFrame.url;
-    return typeof url === 'string' && url.startsWith('file://') && url.endsWith('/index.html');
+    // Exact match on this app's index page: any other local file that
+    // happens to be named index.html must not reach the IPC surface.
+    return Boolean(event.senderFrame) && event.senderFrame.url === INDEX_URL;
   } catch { return false; }
 }
 function handle(channel, fn) {
@@ -390,6 +503,7 @@ function backLawTrack(fn) {
 }
 const backLaw = installBackLaw({
   app, dialog, ipcMain, appName: 'PackageForge',
+  isTrustedSender: senderIsOurs,
   runningDetail: 'A package operation (apt/pkexec) is running. Stopping it mid-transaction can leave packages needing repair (for example: sudo dpkg --configure -a).',
   getRunning: () => backLawBusy > 0,
   cleanup: async () => {
@@ -414,7 +528,9 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.on('will-attach-webview', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  win.webContents.session.setPermissionCheckHandler(() => false);
   backLaw.guard(win);
   win.loadFile(path.join(__dirname, 'index.html'));
   if (process.env.PACKAGEFORGE_SMOKE === '1') {
@@ -537,11 +653,14 @@ else {
     });
     handle('pf:search', p => search(p.query));
     handle('pf:detail', p => detail(p.name));
-    handle('pf:updates', async () => ({ ok: true, data: await updates() }));
+    handle('pf:updates', async () => {
+      const r = await updates();
+      return r.ok ? { ok: true, data: r } : r;
+    });
     handle('pf:cleanup', async p => ({ ok: true, data: await cleanupAnalysis(p.force === true) }));
     handle('pf:upgrade-simulation', async () => ({ ok: true, data: await upgradeSimulation() }));
     handle('pf:history', async () => ({ ok: true,
-      entries: core.parseAptHistory(await readText(HISTORY_FILE)) }));
+      entries: core.parseAptHistory(await readTextTail(HISTORY_FILE, 2_000_000)) }));
     handle('pf:plan-create', p => createPlan(p.action, p.packages));
     handle('pf:plan-execute', p => backLawTrack(() => executePlan(p.planId)));
     handle('pf:export', () => exportReport());

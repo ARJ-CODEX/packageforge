@@ -1,5 +1,10 @@
 node_modules/
 dist/
+release/
+.build-tmp/
 rust/target/
 bin/
 *.log
+*.AppImage
+*.deb
+icon-contact-sheet.png

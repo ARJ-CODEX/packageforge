@@ -168,7 +168,10 @@ function parseSimulation(text) {
       continue;
     }
     m = line.match(/^Conf\s+(\S+)/);
-    if (m && validatePackageName(m[1])) { configure.push(m[1]); continue; }
+    if (m && validatePackageName(m[1])) {
+      if (configure.length < 1000) configure.push(m[1]);
+      continue;
+    }
     m = line.match(/^(\d+) upgraded, (\d+) newly installed, (\d+) to remove and (\d+) not upgraded/);
     if (m) summary = { upgraded: Number(m[1]), newlyInstalled: Number(m[2]),
       toRemove: Number(m[3]), notUpgraded: Number(m[4]) };
@@ -194,7 +197,8 @@ function parseAptHistory(text, limit = 60) {
         .map(part => (part.match(/^([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s*\(([^)]*)\)/) || []))
         .filter(x => x[1] && validatePackageName(x[1]))
         .map(x => ({ name: x[1], detail: (x[2] || '').slice(0, 160) }));
-      if (names.length) cur.changes.push({ kind: key, packages: names.slice(0, 200) });
+      if (names.length && cur.changes.length < 20)
+        cur.changes.push({ kind: key, packages: names.slice(0, 200) });
     }
   }
   flush();
@@ -241,8 +245,13 @@ function sortPackages(packages, sort = 'name') {
    PackageForge never plans kernel removal on its own. */
 function oldKernels(packages, runningRelease) {
   const running = String(runningRelease || '');
+  // Exact release match only: a substring test would also hide a different
+  // kernel whose name merely contains the running release (for example a
+  // -64k variant), and would hide every kernel if the release were empty.
+  const isRunning = name => running !== '' &&
+    (name === `linux-image-${running}` || name === `linux-image-unsigned-${running}`);
   return packages.filter(p => p.installed && /^linux-image-\d/.test(p.name) &&
-    !p.name.includes(running)).map(p => ({ name: p.name, version: p.version, sizeBytes: p.sizeBytes }));
+    !isRunning(p.name)).map(p => ({ name: p.name, version: p.version, sizeBytes: p.sizeBytes }));
 }
 
 /* ---- Action plans -------------------------------------------------------
@@ -270,7 +279,7 @@ const ACTIONS = {
                     argv: () => ['apt-get', 'clean'] },
   'cache-autoclean': { label: 'Clear obsolete cached packages', needsPackages: false, simulate: false, danger: false,
                     argv: () => ['apt-get', 'autoclean'] },
-  'residual-purge': { label: 'Purge residual configuration', needsPackages: true, maxPackages: 200, simulate: false, danger: true,
+  'residual-purge': { label: 'Purge residual configuration', needsPackages: true, maxPackages: 2000, simulate: false, danger: true,
                     argv: pkgs => ['dpkg', '--purge', '--', ...pkgs] },
   'mark-manual':  { label: 'Mark as manually installed', needsPackages: true, maxPackages: 50, simulate: false, danger: false,
                     argv: pkgs => ['apt-mark', 'manual', '--', ...pkgs] },
@@ -294,7 +303,10 @@ function commandPreview(argv, usePkexec = true) {
    closed on anything unexpected. knownPackages, when given, is a Map of
    name -> package record used for protected-package checks. */
 function validatePlanRequest(action, packages, knownPackages = null) {
-  const spec = ACTIONS[action];
+  // hasOwn, not a plain lookup: 'constructor'/'toString'/'__proto__' would
+  // otherwise resolve through the prototype chain and crash on spec.argv.
+  const spec = typeof action === 'string' && Object.hasOwn(ACTIONS, action)
+    ? ACTIONS[action] : null;
   if (!spec) return { ok: false, error: 'Unknown action.' };
   let pkgs = [];
   if (spec.needsPackages) {
@@ -307,19 +319,24 @@ function validatePlanRequest(action, packages, knownPackages = null) {
       if (!validatePackageName(name)) return { ok: false, error: `Invalid package name: ${String(name).slice(0, 60)}` };
       if (!seen.has(name)) { seen.add(name); pkgs.push(name); }
     }
-    if ((action === 'remove' || action === 'purge') && knownPackages) {
+    if (knownPackages) {
+      const recordOf = name => knownPackages.get(name) || knownPackages.get(baseName(name));
       for (const name of pkgs) {
-        const record = knownPackages.get(name) || knownPackages.get(baseName(name));
-        if (!record) return { ok: false, error: `${name} is not installed, so it cannot be removed.` };
-        if (isProtected(record))
-          return { ok: false, error: `${name} is essential or protected. PackageForge will not remove it.` };
-      }
-    }
-    if (action === 'residual-purge' && knownPackages) {
-      for (const name of pkgs) {
-        const record = knownPackages.get(name) || knownPackages.get(baseName(name));
-        if (!record || !record.residualConfig)
-          return { ok: false, error: `${name} has no residual configuration to purge.` };
+        const record = recordOf(name);
+        if (action === 'remove' || action === 'purge') {
+          if (!record || (!record.installed && !(action === 'purge' && record.residualConfig)))
+            return { ok: false, error: `${name} is not installed, so it cannot be removed.` };
+          if (isProtected(record))
+            return { ok: false, error: `${name} is essential or protected. PackageForge will not remove it.` };
+        } else if (action === 'residual-purge') {
+          if (!record || !record.residualConfig)
+            return { ok: false, error: `${name} has no residual configuration to purge.` };
+        } else if (['mark-manual', 'mark-auto', 'hold', 'unhold', 'upgrade-one'].includes(action)) {
+          // Fail before the administrator prompt, not after it: these only
+          // make sense for a package that is actually installed.
+          if (!record || !record.installed)
+            return { ok: false, error: `${name} is not installed, so this change does not apply.` };
+        }
       }
     }
   } else if (packages != null && (!Array.isArray(packages) || packages.length !== 0)) {
@@ -355,13 +372,16 @@ function planWarnings(plan, simulation, knownPackages = null) {
     warnings.push('Purge also deletes system configuration files for the listed packages. User data in home folders is not touched.');
   if (simulation && simulation.remove.length) {
     // For orphan cleanup the simulated removals ARE the plan, not extras.
+    const planned = new Set((plan.packages || []).map(baseName));
     const extra = (plan.action === 'autoremove' || plan.action === 'autoremove-purge')
-      ? [] : simulation.remove.filter(r => !(plan.packages || []).includes(r.name));
+      ? [] : simulation.remove.filter(r => !planned.has(baseName(r.name)));
     if (extra.length)
       warnings.push(`${extra.length} additional package(s) would be removed to satisfy dependencies. Review the full list below.`);
     if (knownPackages) {
       const protectedHit = simulation.remove.filter(r => {
-        const rec = knownPackages.get(r.name);
+        // Simulation names may be arch-qualified ('apt:amd64') while the
+        // known-package map is keyed by the dpkg name; check both.
+        const rec = knownPackages.get(r.name) || knownPackages.get(baseName(r.name));
         return rec && isProtected(rec);
       });
       if (protectedHit.length)
@@ -379,9 +399,12 @@ function planWarnings(plan, simulation, knownPackages = null) {
 function simulationBlocksPlan(plan, simulation, knownPackages = null) {
   if (!simulation || !knownPackages) return false;
   if (!['remove', 'purge', 'autoremove', 'autoremove-purge', 'upgrade', 'install', 'upgrade-one'].includes(plan.action)) return false;
+  // Every simulated action is blocked when it would remove a protected
+  // package as a side effect -- install included (a conflicting install
+  // can propose removing one), exactly as the guide promises.
   return simulation.remove.some(r => {
-    const rec = knownPackages.get(r.name);
-    return rec && isProtected(rec) && !(plan.action === 'install');
+    const rec = knownPackages.get(r.name) || knownPackages.get(baseName(r.name));
+    return rec && isProtected(rec);
   });
 }
 
@@ -396,8 +419,13 @@ function verifyPlanOutcome(plan, simulation, state = {}) {
   const byName = new Map((state.packages || []).map(p => [p.name, p]));
   const rec = name => byName.get(name) || byName.get(baseName(name));
   const failures = [];
-  let checked = 0;
-  const expect = (name, ok, what) => { checked++; if (!ok) failures.push(`${name} ${what}`); };
+  let checked = 0, failureCount = 0;
+  // Every package is checked; only the reported list is capped so a
+  // 2000-package plan cannot produce an unbounded error message.
+  const expect = (name, ok, what) => {
+    checked++;
+    if (!ok) { failureCount++; if (failures.length < 20) failures.push(`${name} ${what}`); }
+  };
   const simRemove = simulation && Array.isArray(simulation.remove) ? simulation.remove.map(r => r.name) : [];
   const simInstall = simulation && Array.isArray(simulation.install) ? simulation.install.map(r => r.name) : [];
   switch (action) {
@@ -431,14 +459,18 @@ function verifyPlanOutcome(plan, simulation, state = {}) {
       break;
     case 'cache-clean':
       checked = 1;
-      if (state.cacheFileCount !== 0)
+      if (state.cacheFileCount !== 0) {
+        failureCount++;
         failures.push(`package cache still holds ${state.cacheFileCount} file(s)`);
+      }
       break;
     default:
       return { verified: null, checked: 0, failures: [] };
   }
   if (!checked) return { verified: null, checked: 0, failures: [] };
-  return { verified: failures.length === 0, checked, failures };
+  if (failureCount > failures.length)
+    failures.push(`and ${failureCount - failures.length} more`);
+  return { verified: failureCount === 0, checked, failures };
 }
 
 module.exports = { formatBytes, clamp, escapeHtml, validatePackageName, baseName,

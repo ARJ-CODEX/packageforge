@@ -59,9 +59,9 @@ test('CSP: style-src self stays strict and no inline style attributes remain', (
   }
 });
 
-test('CSP bars: width is set through CSSOM (allowed), never an inline style attribute', () => {
+test('CSP bars: transform is set through CSSOM (allowed), never an inline style attribute', () => {
   const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-  assert.match(app, /fill\.style\.width =/);
+  assert.match(app, /fill\.style\.transform =/);
 });
 
 test('read-back verification checks every planned package, not only the first', () => {

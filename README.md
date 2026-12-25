@@ -32,8 +32,10 @@ support it, warnings, and an explicit confirmation checkbox. Confirmed
 changes run only through the system administrator prompt (pkexec);
 PackageForge never sees your password and never runs a silent privileged
 command. If pkexec is unavailable, the plan fails closed and the exact
-terminal command is shown instead. Plans expire after five minutes and can
-be used once. Essential and protected packages cannot be removed or
+terminal command is shown instead. Plans expire after five minutes, can
+be used once, and are re-simulated immediately before running; a changed
+system state refuses the plan instead of executing an unseen change set.
+Essential and protected packages cannot be removed or
 purged, and a plan is refused if its simulation would remove one.
 
 The renderer is sandboxed with context isolation and no Node integration.
@@ -46,6 +48,24 @@ Download the AppImage or .deb from the release assets, verify
 `SHA256SUMS`, then run the AppImage or install the .deb with your package
 manager. Builds are unsigned; no trusted Linux signing identity is
 claimed.
+
+## Build from source
+
+Requires Node.js, npm, and a Rust toolchain (for the small read-only
+scanner; the app itself falls back to a Node implementation if the scanner
+binary is absent, but packaging includes it).
+
+```sh
+npm ci
+npm run build:scanner
+npm test
+npm run dist:linux
+```
+
+`npm run build:scanner` compiles `rust/` and places the binary at
+`bin/packageforge-scan`, which the Linux packaging step bundles as an
+extra resource. Skipping it makes the packaging step fail on a fresh
+checkout, because `bin/` is not committed.
 
 ## Guide
 
@@ -67,18 +87,37 @@ A verified bug reporter may opt in to be credited by chosen display name
 and GitHub profile as a development contributor. A.R.J remains the owner.
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
-## Version 1.0.1 — closing and unsaved changes
+## Version 1.0.2 — hardening update
 
-Closing the PackageForge window always asks **Stay** or **Exit** first, so the
-app never closes by accident from its main screen. The question is
-stronger when there are unsaved changes or work is running, and choosing
-Stay leaves everything untouched. Internal Back/navigation is immediate
-unless unsaved data or a running operation would be lost. If a package operation (apt/pkexec) is running, the exit question warns that stopping it mid-transaction can leave packages needing repair.
-After you confirm Exit, PackageForge stops its own helper processes and waits
-for cleanup, so no zombie or orphaned processes are left behind. Saved
-data and settings are preserved.
+Version 1.0.2 hardens the package-plan engine and large-table rendering:
 
-Download PackageForge 1.0.1 (AppImage or .deb, Linux x86_64, unsigned) from
+- Package plans are stricter: install simulations that would remove a
+  protected package are blocked (including architecture-qualified names),
+  unknown or prototype-chain action names fail closed, and state checks
+  run before the administrator prompt instead of after it.
+- Helper processes are bounded and honest: output caps flag truncation
+  exactly, timeouts send SIGTERM before SIGKILL to the whole process
+  group, and a grandchild holding an output pipe can no longer hang a
+  plan or outlive the app.
+- After a change runs, PackageForge re-reads the package state and
+  verifies every planned package before reporting success; reported
+  verification failures are capped so a large failure cannot flood the
+  interface.
+- Large package tables render in time-budgeted chunks with fixed layout,
+  so thousands of rows stay smooth without overflowing their frames;
+  focus and scroll position survive re-renders.
+- Export writes are atomic and success is reported only after the write
+  completes; cancelling or failing an export is reported honestly.
+- Old-kernel detection matches the running kernel release exactly, and
+  the residual-configuration purge cap covers realistic counts while
+  staying bounded.
+
+Closing the PackageForge window still asks **Stay** or **Exit** first,
+with stronger wording when unsaved changes or a running operation would
+be lost, and a confirmed exit stops helper processes so no zombie or
+orphaned processes remain. Saved data and settings are preserved.
+
+Download PackageForge 1.0.2 (AppImage or .deb, Linux x86_64, unsigned) from
 the official releases page:
 https://github.com/ARJ-CODEX/packageforge/releases — verify your download
 against the published `SHA256SUMS` before installing.

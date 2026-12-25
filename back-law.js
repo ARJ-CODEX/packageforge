@@ -70,10 +70,15 @@ function killChildTree(child, signal) {
 /* SIGTERM every tracked child tree, wait (bounded), then SIGKILL survivors
    and wait again, so a confirmed exit leaves no zombie/orphaned processes. */
 async function killChildrenAndWait(children, { termMs = 1500, killMs = 700 } = {}) {
-  const list = [...children].filter(c => c && c.exitCode == null && !c.__backLawExited);
+  // A child killed by a signal has exitCode === null but signalCode set;
+  // it has already exited, so signalling its (possibly recycled) pid
+  // would be wrong and waiting for another 'exit' would hang the full
+  // timeout for nothing.
+  const alive = c => c && c.exitCode == null && c.signalCode == null && !c.__backLawExited;
+  const list = [...children].filter(alive);
   if (!list.length) { children.clear(); return; }
   const exited = list.map(c => new Promise(resolve => {
-    if (c.exitCode != null) return resolve();
+    if (!alive(c)) return resolve();
     const done = () => { c.__backLawExited = true; resolve(); };
     c.once('exit', done);
     c.once('close', done);
@@ -84,7 +89,7 @@ async function killChildrenAndWait(children, { termMs = 1500, killMs = 700 } = {
     Promise.all(exited),
     new Promise(r => setTimeout(r, termMs)),
   ]);
-  const survivors = list.filter(c => !c.__backLawExited && c.exitCode == null);
+  const survivors = list.filter(alive);
   for (const c of survivors) killChildTree(c, 'SIGKILL');
   if (survivors.length) {
     await Promise.race([
@@ -95,12 +100,14 @@ async function killChildrenAndWait(children, { termMs = 1500, killMs = 700 } = {
   children.clear();
 }
 
-function installBackLaw({ app, dialog, ipcMain, appName, getRunning, runningDetail, cleanup }) {
+function installBackLaw({ app, dialog, ipcMain, appName, getRunning, runningDetail, cleanup, isTrustedSender }) {
   let rendererState = { dirty: false, running: false, detail: '' };
   let confirmed = false;
   let asking = false;
   if (ipcMain && typeof ipcMain.handle === 'function') {
-    ipcMain.handle('back-law:state', (_event, state) => {
+    ipcMain.handle('back-law:state', (event, state) => {
+      if (typeof isTrustedSender === 'function' && !isTrustedSender(event))
+        return { ok: false };
       rendererState = {
         dirty: !!(state && state.dirty),
         running: !!(state && state.running),
@@ -112,6 +119,7 @@ function installBackLaw({ app, dialog, ipcMain, appName, getRunning, runningDeta
   function guard(win) {
     if (!win || win.__backLawGuarded) return win;
     win.__backLawGuarded = true;
+    confirmed = false; // a new window gets its own Stay/Exit question
     win.on('close', async event => {
       if (confirmed || isSmokeRun()) return;
       event.preventDefault();

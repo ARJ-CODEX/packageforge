@@ -25,7 +25,7 @@ body{background:
 #nav{display:flex;flex-direction:column;gap:4px;overflow-y:auto}
 .nav-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;
   color:var(--muted);padding:11px 12px;border-radius:12px;font-size:15px;cursor:pointer;min-height:44px;
-  transition:background .2s,color .2s,transform .2s}
+  transition:transform .2s}
 .nav-item:hover{background:var(--panel2);color:var(--text);transform:translateX(2px)}
 .nav-item.active{background:linear-gradient(90deg,rgba(232,185,62,.18),rgba(224,35,46,.10));color:var(--text)}
 .nav-item .dot{width:8px;height:8px;border-radius:50%;background:var(--line);flex:0 0 8px}
@@ -50,8 +50,8 @@ header p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 #content{flex:1;overflow:auto;padding:8px 26px 34px;scroll-behavior:auto;outline:none}
 .btn{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1405;border:0;border-radius:12px;
   padding:10px 18px;font-weight:650;font-size:14.5px;cursor:pointer;min-height:44px;
-  transition:transform .18s,filter .18s,opacity .18s;overflow-wrap:anywhere}
-.btn:hover{filter:brightness(1.07);transform:translateY(-1px)}
+  transition:transform .18s,opacity .18s;overflow-wrap:anywhere}
+.btn:hover{transform:translateY(-1px)}
 .btn:active{transform:translateY(0) scale(.98)}
 .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .btn.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line)}
@@ -70,8 +70,9 @@ header p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 @keyframes pop{from{opacity:0;transform:scale(.94) translateY(10px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .meter{height:9px;background:#26262e;border-radius:99px;overflow:hidden;margin-top:10px}
-.meter>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--gold),var(--red2));
-  transition:width .7s cubic-bezier(.22,1,.36,1)}
+.meter>i{display:block;width:100%;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--gold),var(--red2));
+  transform:scaleX(0);transform-origin:left center;
+  transition:transform .7s cubic-bezier(.22,1,.36,1)}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:6px 0 16px}
 .toolbar .spacer{flex:1}
 input[type=search],input[type=text],select{background:var(--panel);border:1px solid var(--line);
@@ -80,13 +81,13 @@ input[type=search],input[type=text],select{background:var(--panel);border:1px so
 input:focus,select:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);
   background:linear-gradient(180deg,var(--panel2),var(--panel));box-shadow:var(--shadow)}
-table{width:100%;border-collapse:collapse;min-width:560px}
+table{width:100%;border-collapse:collapse;min-width:560px;table-layout:fixed}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 th{color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap}
 td .mono,.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
 td .sub{color:var(--muted);font-size:13px}
 .pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12.5px;font-weight:650;
-  border:1px solid var(--line);white-space:nowrap;margin:1px 2px 1px 0}
+  border:1px solid var(--line);margin:1px 2px 1px 0}
 .pill.ok{color:var(--green);border-color:rgba(67,209,124,.4)}
 .pill.bad{color:#fff;background:var(--red);border-color:var(--red)}
 .pill.warn{color:var(--amber);border-color:rgba(240,166,60,.45)}

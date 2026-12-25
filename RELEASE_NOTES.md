@@ -1,3 +1,37 @@
+# PackageForge 1.0.2
+
+Hardening release by A.R.J. Native Linux desktop application: AppImage and
+.deb (x64), unsigned; verify downloads against SHA256SUMS.
+
+- Package plans are stricter: install simulations that would remove a
+  protected package are blocked (including architecture-qualified names),
+  unknown or prototype-chain action names fail closed, and state checks
+  run before the administrator prompt instead of after it.
+- Helper processes are bounded and honest: output caps flag truncation
+  exactly, timeouts send SIGTERM before SIGKILL to the whole process
+  group, and a grandchild holding an output pipe can no longer hang a
+  plan or outlive the app.
+- After a change runs, PackageForge re-reads the package state and
+  verifies every planned package before reporting success; reported
+  verification failures are capped so a large failure cannot flood the
+  interface.
+- Large package tables render in time-budgeted chunks with fixed layout,
+  so thousands of rows stay smooth without overflowing their frames;
+  focus and scroll position survive re-renders.
+- Export writes are atomic and success is reported only after the write
+  completes; cancelling or failing an export is reported honestly.
+- Old-kernel detection matches the running kernel release exactly, and
+  the residual-configuration purge cap covers realistic counts while
+  staying bounded.
+
+## Assets
+
+- `PackageForge-1.0.2-linux-x86_64.AppImage`
+- `PackageForge-1.0.2-linux-amd64.deb`
+- `SHA256SUMS` — verify downloads against these checksums.
+
+---
+
 # PackageForge 1.0.1
 
 Back-law release by A.R.J. Native Linux desktop application: AppImage and

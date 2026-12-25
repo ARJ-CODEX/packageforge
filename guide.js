@@ -1,5 +1,5 @@
 'use strict';
-/* In-app guide, generated from GUIDE.md so the two never drift. */
+/* PackageForge 1.0.2 in-app guide, generated from GUIDE.md so the two never drift. */
 window.PACKAGEFORGE_GUIDE = [
  {
   "title": "Safety model, in one page",
@@ -10,7 +10,7 @@ window.PACKAGEFORGE_GUIDE = [
      "Any install, removal, purge, upgrade, cleanup, hold, or mark change is first turned into a plan. The plan shows the exact command, a simulation of what the system tools would do (where simulation is supported), and warnings about extra packages or deleted configuration.",
      "Nothing runs until you tick the confirmation box and press the confirm button. The change then runs through the system administrator prompt (pkexec), which asks for your password in a system dialog. PackageForge never asks for, sees, or stores your password, and never runs a silent privileged command.",
      "If the administrator prompt is not available on your system, PackageForge refuses to run the change itself and shows the exact command you can run in a terminal instead.",
-     "Plans expire after five minutes and can be used once, so a preview can never be executed against a system state that has since changed.",
+     "Plans expire after five minutes and can be used once. Immediately before a confirmed plan runs, its simulation is checked again; if the system state has changed since the preview, the plan is refused and a new preview is required instead of executing something you never saw.",
      "Essential and protected packages (for example the package tools themselves, the C library, and the init system) cannot be removed or purged from PackageForge, and a plan is refused if its simulation shows a protected package would be removed as a side effect."
     ]
    }

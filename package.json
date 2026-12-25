@@ -91,7 +91,8 @@
     "bench": "node tools/bench.mjs",
     "dist:linux": "electron-builder --linux AppImage deb --x64",
     "start": "electron .",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:scanner": "cargo build --release --manifest-path rust/Cargo.toml && mkdir -p bin && cp rust/target/release/packageforge-scan bin/packageforge-scan"
   },
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

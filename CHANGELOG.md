@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.2
+
+- Hardening update from a full self-audit of the package-plan engine.
+- Package plans are stricter: install simulations that would remove a
+  protected package are blocked (including architecture-qualified names),
+  unknown or prototype-chain action names fail closed, and state checks
+  run before the administrator prompt instead of after it.
+- Helper processes are bounded and honest: output caps flag truncation
+  exactly, timeouts send SIGTERM before SIGKILL to the whole process
+  group, and a grandchild holding an output pipe can no longer hang a
+  plan or outlive the app.
+- After a change runs, PackageForge re-reads the package state and
+  verifies every planned package before reporting success; reported
+  verification failures are capped so a large failure cannot flood the
+  interface.
+- Large package tables render in time-budgeted chunks with fixed layout,
+  so thousands of rows stay smooth without overflowing their frames;
+  focus and scroll position survive re-renders.
+- Export writes are atomic and success is reported only after the write
+  completes; cancelling or failing an export is reported honestly.
+- Old-kernel detection matches the running kernel release exactly, and
+  the residual-configuration purge cap covers realistic counts while
+  staying bounded.
+- Unsigned Linux x86_64 AppImage and .deb; verify the SHA-256 checksums.
+
 ## 1.0.1
 
 - Back law: closing the PackageForge window now asks Stay / Exit first, with

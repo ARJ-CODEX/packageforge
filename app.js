@@ -18,8 +18,11 @@ const VIEWS = [
 let current = 'overview';
 let historyStack = [];
 let updatesBadge = null;
+let renderSeq = 0; // stale async renders must not overwrite newer ones
+let uiBusy = 0; // plan preview/execute in flight, reported to Back law
+let pendingFocus = null; // control to refocus after an in-place re-render
 const state = { installed: null, filter: { query: '', mark: 'all', sort: 'size-desc', shown: 150 },
-  searchQuery: '', searchRows: null };
+  searchQuery: '', searchRows: null, updatesShown: 300, updatesData: null };
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -95,6 +98,7 @@ function navigate(view, push = true) {
   if (view === current && push) { closeDrawerOnNarrow(); return; }
   if (push && view !== current) historyStack.push(current);
   current = view;
+  if (view === 'updates') state.updatesShown = 300; // first render cap, see packageTable
   const meta = VIEWS.find(v => v[0] === view);
   titleEl.textContent = meta[1]; subEl.textContent = meta[2];
   $('#backBtn').hidden = historyStack.length === 0;
@@ -149,6 +153,7 @@ applyPrefs();
 
 /* ---- modal ---- */
 let modalCleanup = null;
+let modalLocked = false; // a plan is executing: Escape/backdrop must not dismiss it
 function openModal(build) {
   closeModal();
   const back = el('div', 'modal-back');
@@ -167,14 +172,22 @@ function openModal(build) {
   return modal;
 }
 function closeModal() {
+  if (modalLocked) return;
   $('#modalRoot').replaceChildren();
   if (modalCleanup) { modalCleanup(); modalCleanup = null; }
 }
 
 /* ---- plan confirmation flow ---- */
+let planRequestInFlight = false;
 async function requestPlan(action, packages) {
+  // A double click must not start two simulations and orphan a plan.
+  if (planRequestInFlight) { toast('A preview is already being built…'); return; }
+  planRequestInFlight = true;
+  uiBusy++;
   toast('Building preview and simulation…');
-  const res = await api.planCreate(action, packages || []);
+  let res;
+  try { res = await api.planCreate(action, packages || []); }
+  finally { planRequestInFlight = false; uiBusy--; }
   if (!res.ok) { showMessage('No plan created', res.error || 'The preview could not be built.'); return; }
   openModal(modal => {
     modal.append(el('h2', null, `Confirm: ${res.label}`));
@@ -188,12 +201,17 @@ async function requestPlan(action, packages) {
           `Simulation: ${s.summary.upgraded} upgraded, ${s.summary.newlyInstalled} newly installed, ` +
           `${s.summary.toRemove} to remove, ${s.summary.notUpgraded} not upgraded.`));
       const list = el('div', 'list');
-      for (const row of s.install)
-        list.append(el('div', null, `Install ${row.name}${row.toVersion ? ' ' + row.toVersion : ''}` +
-          (row.fromVersion ? ` (replacing ${row.fromVersion})` : '')));
-      for (const row of s.remove)
-        list.append(el('div', null, `Remove ${row.name}${row.fromVersion ? ' ' + row.fromVersion : ''}`));
-      if (!s.install.length && !s.remove.length)
+      // Render at most 200 rows; the full change set is in the summary
+      // counts above and is re-checked in the main process before running.
+      const rows = [
+        ...s.install.map(row => `Install ${row.name}${row.toVersion ? ' ' + row.toVersion : ''}` +
+          (row.fromVersion ? ` (replacing ${row.fromVersion})` : '')),
+        ...s.remove.map(row => `Remove ${row.name}${row.fromVersion ? ' ' + row.fromVersion : ''}`),
+      ];
+      for (const text of rows.slice(0, 200)) list.append(el('div', null, text));
+      if (rows.length > 200)
+        list.append(el('div', null, `…and ${rows.length - 200} more package change(s) in the counts above.`));
+      if (!rows.length)
         list.append(el('div', null, 'Simulation lists no package changes.'));
       modal.append(list);
     }
@@ -226,14 +244,20 @@ async function requestPlan(action, packages) {
     checkbox.addEventListener('change', () => { confirm.disabled = !checkbox.checked; });
     confirm.addEventListener('click', async () => {
       if (!res.pkexecAvailable) {
-        try { await navigator.clipboard.writeText('sudo ' + res.terminalCommand); toast('Command copied.'); }
-        catch { toast('Copy failed; select the command text manually.'); }
-        closeModal();
+        try {
+          await navigator.clipboard.writeText('sudo ' + res.terminalCommand);
+          toast('Command copied.');
+          closeModal();
+        } catch { toast('Copy failed; select the command text above manually.'); }
         return;
       }
       confirm.disabled = true; cancel.disabled = true;
-      confirm.textContent = 'Waiting for administrator prompt…';
-      const result = await api.planExecute(res.planId);
+      confirm.textContent = 'Re-checking preview, then administrator prompt…';
+      modalLocked = true;
+      uiBusy++;
+      let result;
+      try { result = await api.planExecute(res.planId); }
+      finally { modalLocked = false; uiBusy--; }
       closeModal();
       if (result.ok) {
         toast('Change completed.');
@@ -263,11 +287,19 @@ function showMessage(heading, text) {
 }
 
 /* ---- package detail ---- */
+let detailSeq = 0;
 async function showDetail(name) {
+  const seq = ++detailSeq;
+  const viewAtStart = current;
+  const scrollAtStart = content.scrollTop;
   loading(`Loading ${name}…`);
   const res = await api.detail(name);
-  if (current !== 'installed' && current !== 'search' && current !== 'updates' && current !== 'cleanup') return;
-  if (!res.ok || !res.found) { toast(res.error || 'Package not found in local data.'); render(); return; }
+  if (seq !== detailSeq || current !== viewAtStart) return;
+  if (!res.ok || !res.found) {
+    toast(res.error || 'Package not found in local data.');
+    Promise.resolve(render(false, true)).then(() => { content.scrollTop = scrollAtStart; });
+    return;
+  }
   const rec = res.record, stanza = res.stanza;
   openModal(modal => {
     modal.append(el('h2', null, name));
@@ -318,20 +350,23 @@ async function showDetail(name) {
     }
     modal.append(actions);
   });
-  render(false, true); // restore the list behind the modal
+  // Restore the list behind the modal at the same scroll position.
+  Promise.resolve(render(false, true)).then(() => { content.scrollTop = scrollAtStart; });
 }
 
 /* ---- views ---- */
-async function viewOverview(force) {
+async function viewOverview(force, keep, token) {
   loading('Reading package state…');
   const res = await api.overview();
-  if (current !== 'overview') return;
+  if (current !== 'overview' || (token != null && token !== renderSeq)) return;
   if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); return; }
   const d = res.data, s = d.summary;
   updatesBadge = d.upgradableCount || null;
   buildNav();
   content.replaceChildren();
   if (!d.queryOk) content.append(notice('The package database could not be read fully. Counts may be incomplete.', 'red'));
+  if (d.marksOk === false) content.append(notice('Manual/automatic/held marks could not be read fully. Those counts may be incomplete.', 'red'));
+  if (d.updatesOk === false) content.append(notice('The upgradable list could not be read fully. The update count may be incomplete.', 'red'));
   if (!d.pkexecAvailable)
     content.append(notice('The system administrator prompt (pkexec) is not available on this system. ' +
       'PackageForge can inspect everything and preview changes, but it will not run changes itself; ' +
@@ -374,11 +409,11 @@ async function viewOverview(force) {
     }
   }
   content.append(el('h2', 'section-title', 'Largest installed packages'));
-  const max = d.largest.length ? d.largest[0].sizeBytes : 1;
+  const max = (d.largest.length && d.largest[0].sizeBytes) || 1;
   for (const p of d.largest) {
     const row = el('div', 'bar-row');
     const meter = el('div', 'meter');
-    const fill = el('i'); fill.style.width = `${Math.max(2, Math.round(100 * p.sizeBytes / max))}%`;
+    const fill = el('i'); fill.style.transform = `scaleX(${Math.max(.02, p.sizeBytes / max)})`;
     meter.append(fill);
     const nameBtn = btn(p.name, 'ghost small', () => showDetail(p.name));
     row.append(nameBtn, meter, el('span', 'size', formatBytes(p.sizeBytes)));
@@ -386,16 +421,74 @@ async function viewOverview(force) {
   }
 }
 
-function packageTable(rows, options = {}) {
+/* Large lists (Installed 150+, Updates 500, Cleanup 300+300, Search 300)
+   are built in time-budgeted chunks, one per animation frame, so a view
+   switch paints its first screenful immediately instead of blocking on
+   every row's DOM, layout and paint in a single frame (measured p95
+   frame 33ms+). Rows are created lazily by makeRow, never pre-built.
+   table-layout:fixed (style.css) plus the colgroup below keep each
+   chunk append from re-laying-out the rows already shown.
+   content-visibility on <tr>/row groups was measured and rejected:
+   table-internal containment made switches no faster here. A single
+   table past ~450 rows also hits a 65ms+ layout/paint longtask on
+   this class of CPU, so Updates caps its first render at 300 rows
+   with Show more (below), like Installed already did. */
+const ROW_CHUNK_MIN = 32; // rows per frame at minimum, even on a slow CPU
+const ROW_CHUNK_MAX = 64;
+const ROW_CHUNK_BUDGET_MS = 6; // DOM-building budget per frame
+const ROW_FIRST_CHUNK = 48; // covers the first screenful plus overscroll
+function packageTable(items, makeRow, options = {}) {
   const wrap = el('div', 'table-wrap');
   const table = el('table');
+  table.setAttribute('aria-rowcount', String(items.length + 1));
+  const headers = options.headers || ['Package', 'Version', 'Size', 'State', ''];
+  if (options.widths) {
+    const colgroup = el('colgroup');
+    for (const width of options.widths) {
+      const col = el('col');
+      if (width) col.style.width = width;
+      colgroup.append(col);
+    }
+    table.append(colgroup);
+  }
   const head = el('tr');
-  for (const h of options.headers || ['Package', 'Version', 'Size', 'State', '']) head.append(el('th', null, h));
+  for (const h of headers) head.append(el('th', null, h));
   const thead = el('thead'); thead.append(head); table.append(thead);
   const tbody = el('tbody');
-  for (const row of rows) tbody.append(row);
   table.append(tbody);
   wrap.append(table);
+  let index = 0;
+  const firstChunk = Math.min(items.length,
+    Math.max(ROW_FIRST_CHUNK, options.initialRows || 0));
+  if (items.length > firstChunk) {
+    // Reserve the approximate final height so the scrollbar and the
+    // content below the table do not jump as chunks arrive, and a
+    // restored scroll position stays valid before its rows exist.
+    wrap.style.minHeight = `${44 + items.length * 60}px`;
+  }
+  const addChunk = () => {
+    const start = performance.now();
+    const limit = index === 0 ? firstChunk : ROW_CHUNK_MAX;
+    const frag = document.createDocumentFragment();
+    let added = 0;
+    while (index < items.length && added < limit) {
+      const tr = makeRow(items[index]);
+      tr.setAttribute('aria-rowindex', String(index + 2));
+      frag.append(tr);
+      index++; added++;
+      if (index > firstChunk && added >= ROW_CHUNK_MIN && added % 16 === 0 &&
+          performance.now() - start > ROW_CHUNK_BUDGET_MS) break;
+    }
+    tbody.append(frag);
+    if (index < items.length) {
+      // A view switch or re-render detaches this table; its remaining
+      // chunks must not keep building rows nobody will see.
+      requestAnimationFrame(() => { if (table.isConnected) addChunk(); });
+    } else if (wrap.style.minHeight) {
+      wrap.style.minHeight = '';
+    }
+  };
+  addChunk();
   return wrap;
 }
 function statePills(p) {
@@ -408,11 +501,13 @@ function statePills(p) {
   return cell;
 }
 
-async function viewInstalled(force, keepScroll) {
+async function viewInstalled(force, keepScroll, token) {
+  if (token == null) token = ++renderSeq;
+  const scrollBefore = keepScroll ? content.scrollTop : 0;
   if (!state.installed || force) {
     loading('Reading installed packages…');
     const res = await api.installed(force);
-    if (current !== 'installed') return;
+    if (current !== 'installed' || token !== renderSeq) return;
     if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); return; }
     state.installed = res.packages;
   }
@@ -442,7 +537,10 @@ async function viewInstalled(force, keepScroll) {
   let debounce = null;
   searchInput.addEventListener('input', () => {
     clearTimeout(debounce);
-    debounce = setTimeout(() => { f.query = searchInput.value; f.shown = 150; viewInstalled(false, true); }, 160);
+      debounce = setTimeout(() => {
+      f.query = searchInput.value; f.shown = 150; pendingFocus = 'filter';
+      viewInstalled(false, true);
+    }, 160);
   });
   const markSelect = el('select'); markSelect.setAttribute('aria-label', 'Filter by state');
   for (const [value, label] of [['all', 'All states'], ['installed', 'Installed'], ['manual', 'Manual'],
@@ -451,7 +549,7 @@ async function viewInstalled(force, keepScroll) {
     if (f.mark === value) opt.selected = true;
     markSelect.append(opt);
   }
-  markSelect.addEventListener('change', () => { f.mark = markSelect.value; f.shown = 150; viewInstalled(false, true); });
+  markSelect.addEventListener('change', () => { f.mark = markSelect.value; f.shown = 150; pendingFocus = 'mark'; viewInstalled(false, true); });
   const sortSelect = el('select'); sortSelect.setAttribute('aria-label', 'Sort packages');
   for (const [value, label] of [['size-desc', 'Largest first'], ['size-asc', 'Smallest first'],
       ['name', 'Name'], ['section', 'Section']]) {
@@ -459,13 +557,28 @@ async function viewInstalled(force, keepScroll) {
     if (f.sort === value) opt.selected = true;
     sortSelect.append(opt);
   }
-  sortSelect.addEventListener('change', () => { f.sort = sortSelect.value; viewInstalled(false, true); });
+  sortSelect.addEventListener('change', () => { f.sort = sortSelect.value; pendingFocus = 'sort'; viewInstalled(false, true); });
   toolbar.append(searchInput, markSelect, sortSelect,
     el('span', 'sub', `${rows.length} package(s) · ${formatBytes(totalBytes)}`));
   content.append(toolbar);
-  if (!rows.length) { content.append(el('div', 'empty', 'No packages match this filter.')); return; }
+  const restoreFocus = () => {
+    if (!pendingFocus) return;
+    const target = pendingFocus === 'filter' ? searchInput
+      : pendingFocus === 'mark' ? markSelect : sortSelect;
+    pendingFocus = null;
+    target.focus();
+    if (target === searchInput) {
+      const end = target.value.length;
+      try { target.setSelectionRange(end, end); } catch {}
+    }
+  };
+  if (!rows.length) {
+    content.append(el('div', 'empty', 'No packages match this filter.'));
+    restoreFocus();
+    return;
+  }
   const shown = rows.slice(0, f.shown);
-  content.append(packageTable(shown.map(p => {
+  content.append(packageTable(shown, p => {
     const tr = el('tr');
     const nameCell = el('td');
     nameCell.append(el('div', 'mono', p.name), el('div', 'sub', p.summary || p.section || ''));
@@ -476,14 +589,21 @@ async function viewInstalled(force, keepScroll) {
     tr.append(nameCell, el('td', 'mono', p.version), el('td', null, formatBytes(p.sizeBytes)),
       statePills(p), actionCell);
     return tr;
-  })));
+  }, { widths: [null, '22%', '11%', '18%', '96px'],
+    // Restoring a deep scroll position (detail return, Show more) needs
+    // the rows above it present in the first chunk, as before chunking.
+    initialRows: keepScroll
+      ? Math.ceil((scrollBefore + content.clientHeight) / 60) + 8 : 0 }));
   if (rows.length > shown.length) {
     const more = el('div', 'toolbar');
     more.append(btn(`Show more (${rows.length - shown.length} remaining)`, 'ghost',
       () => { f.shown += 300; viewInstalled(false, true); }));
     content.append(more);
   }
-  if (keepScroll && document.activeElement !== searchInput) { /* list re-rendered in place */ }
+  if (keepScroll) content.scrollTop = scrollBefore;
+  // The toolbar is rebuilt on every filter change; without this the
+  // filter input loses focus while the user is still typing.
+  restoreFocus();
 }
 
 async function viewSearch() {
@@ -494,10 +614,12 @@ async function viewSearch() {
   input.value = state.searchQuery; input.setAttribute('aria-label', 'Search available packages');
   const runSearch = async () => {
     state.searchQuery = input.value;
+    state.searchError = '';
+    const seq = ++renderSeq;
     loading('Searching local package lists…');
     const res = await api.search(input.value);
-    if (current !== 'search') return;
-    if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); viewSearchKeep(input.value); return; }
+    if (current !== 'search' || seq !== renderSeq) return;
+    if (!res.ok) { state.searchRows = null; state.searchError = res.error; viewSearch(); return; }
     state.searchRows = res;
     viewSearch();
   };
@@ -505,9 +627,11 @@ async function viewSearch() {
   toolbar.append(input, btn('Search', '', runSearch),
     btn('Refresh package lists…', 'ghost', () => requestPlan('update', [])));
   content.append(toolbar);
+  if (state.searchError) content.append(notice(state.searchError, 'red'));
   if (!state.searchRows) {
-    content.append(el('div', 'empty',
-      'Search uses the package lists already on this system. If results are empty or old, refresh the lists first.'));
+    if (!state.searchError)
+      content.append(el('div', 'empty',
+        'Search uses the package lists already on this system. If results are empty or old, refresh the lists first.'));
     return;
   }
   const res = state.searchRows;
@@ -517,7 +641,7 @@ async function viewSearch() {
     return;
   }
   content.append(el('p', 'sub', `${res.rows.length} result(s)${res.truncated ? ' (truncated)' : ''}`));
-  content.append(packageTable(res.rows.map(p => {
+  content.append(packageTable(res.rows, p => {
     const tr = el('tr');
     const nameCell = el('td');
     nameCell.append(el('div', 'mono', p.name), el('div', 'sub', p.summary || ''));
@@ -531,20 +655,22 @@ async function viewSearch() {
     actionCell.append(actions);
     tr.append(nameCell, el('td', null, p.sizeBytes ? formatBytes(p.sizeBytes) : '—'), stateCell, actionCell);
     return tr;
-  }), { headers: ['Package', 'Installed size', 'State', ''] }));
+  }, { headers: ['Package', 'Installed size', 'State', ''],
+    widths: [null, '16%', '20%', '176px'] }));
 }
-function viewSearchKeep(value) {
-  const back = el('div', 'toolbar');
-  back.append(btn('Back to search', 'ghost', () => { state.searchQuery = value; viewSearch(); }));
-  content.append(back);
-}
-
-async function viewUpdates() {
-  loading('Checking local lists for updates…');
-  const res = await api.updates();
-  if (current !== 'updates') return;
-  if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); return; }
-  const d = res.data;
+async function viewUpdates(force, keep, token, reuse = false) {
+  const scrollBefore = keep ? content.scrollTop : 0;
+  let d;
+  if (reuse && state.updatesData) {
+    d = state.updatesData; // Show more must not re-query apt
+  } else {
+    loading('Checking local lists for updates…');
+    const res = await api.updates();
+    if (current !== 'updates' || (token != null && token !== renderSeq)) return;
+    if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); return; }
+    d = res.data;
+    state.updatesData = d;
+  }
   updatesBadge = d.updates.length || null;
   buildNav();
   content.replaceChildren();
@@ -572,7 +698,10 @@ async function viewUpdates() {
       'No upgradable packages in the local lists. Refresh the lists to check for newer information.'));
     return;
   }
-  content.append(packageTable(d.updates.map(p => {
+  const shownUpdates = d.updates.slice(0, state.updatesShown);
+  if (d.updates.length > shownUpdates.length)
+    content.append(el('p', 'sub', `Showing the first ${shownUpdates.length} of ${d.updates.length} upgradable packages. Upgrade all still covers every one.`));
+  content.append(packageTable(shownUpdates, p => {
     const tr = el('tr');
     const nameCell = el('td');
     nameCell.append(el('div', 'mono', p.name), el('div', 'sub', p.suite));
@@ -583,13 +712,21 @@ async function viewUpdates() {
     actionCell.append(actions);
     tr.append(nameCell, el('td', 'mono', p.fromVersion), el('td', 'mono', p.version), actionCell);
     return tr;
-  }), { headers: ['Package', 'Installed', 'Candidate', ''] }));
+  }, { headers: ['Package', 'Installed', 'Candidate', ''],
+    widths: [null, '24%', '24%', '176px'] }));
+  if (d.updates.length > shownUpdates.length) {
+    const more = el('div', 'toolbar');
+    more.append(btn(`Show more (${d.updates.length - shownUpdates.length} remaining)`, 'ghost',
+      () => { state.updatesShown += 300; viewUpdates(false, true, null, true); }));
+    content.append(more);
+  }
+  if (keep) content.scrollTop = scrollBefore;
 }
 
-async function viewCleanup(force) {
+async function viewCleanup(force, keep, token) {
   loading('Analyzing orphans, residual configuration, and cache. The orphan simulation can take a while on a loaded system…');
   const res = await api.cleanup(force);
-  if (current !== 'cleanup') return;
+  if (current !== 'cleanup' || (token != null && token !== renderSeq)) return;
   if (!res.ok) { content.replaceChildren(notice(res.error, 'red')); return; }
   const d = res.data;
   content.replaceChildren();
@@ -602,7 +739,9 @@ async function viewCleanup(force) {
   if (d.simulationError) content.append(notice(`Simulation note: ${d.simulationError}`));
   if (!d.orphans.length) content.append(el('div', 'empty', 'No orphaned automatic packages found.'));
   else {
-    content.append(packageTable(d.orphans.map(p => {
+    if (d.orphans.length > 300)
+      content.append(el('p', 'sub', `Showing the first 300 of ${d.orphans.length} orphaned packages. The removal plan still covers every one.`));
+    content.append(packageTable(d.orphans.slice(0, 300), p => {
       const tr = el('tr');
       const nameCell = el('td');
       nameCell.append(el('div', 'mono', p.name), el('div', 'sub', p.summary || ''));
@@ -613,7 +752,8 @@ async function viewCleanup(force) {
       actionCell.append(actions);
       tr.append(nameCell, el('td', 'mono', p.version), el('td', null, formatBytes(p.sizeBytes)), actionCell);
       return tr;
-    }), { headers: ['Package', 'Version', 'Size', ''] }));
+    }, { headers: ['Package', 'Version', 'Size', ''],
+      widths: [null, '24%', '12%', '216px'] }));
     const toolbar = el('div', 'toolbar');
     toolbar.append(
       btn('Remove orphans…', 'danger', () => requestPlan('autoremove', [])),
@@ -626,16 +766,22 @@ async function viewCleanup(force) {
   content.append(el('h2', 'section-title', `Residual configuration (${d.residual.length})`));
   if (!d.residual.length) content.append(el('div', 'empty', 'No residual configuration found.'));
   else {
-    content.append(packageTable(d.residual.map(p => {
+    if (d.residual.length > 300)
+      content.append(el('p', 'sub', `Showing the first 300 of ${d.residual.length} residual entries.`));
+    content.append(packageTable(d.residual.slice(0, 300), p => {
       const tr = el('tr');
       const nameCell = el('td');
       nameCell.append(el('div', 'mono', p.name), el('div', 'sub', p.summary || ''));
       tr.append(nameCell, el('td', 'mono', p.version), el('td', null, formatBytes(p.sizeBytes)));
       return tr;
-    }), { headers: ['Package', 'Last version', 'Size'] }));
+    }, { headers: ['Package', 'Last version', 'Size'],
+      widths: [null, '30%', '14%'] }));
     const toolbar = el('div', 'toolbar');
+    if (d.residual.length > 2000)
+      content.append(el('p', 'sub',
+        `One plan purges at most 2000 entries; this plan covers the first 2000 of ${d.residual.length}. Run cleanup again afterwards for the rest.`));
     toolbar.append(btn('Purge residual configuration…', 'danger',
-      () => requestPlan('residual-purge', d.residual.map(p => p.name))));
+      () => requestPlan('residual-purge', d.residual.slice(0, 2000).map(p => p.name))));
     content.append(toolbar);
   }
 
@@ -648,7 +794,7 @@ async function viewCleanup(force) {
     for (const f of d.cache.files.slice(0, 12)) {
       const row = el('div', 'bar-row');
       const meter = el('div', 'meter');
-      const fill = el('i'); fill.style.width = `${Math.max(2, Math.round(100 * f.bytes / max))}%`;
+      const fill = el('i'); fill.style.transform = `scaleX(${Math.max(.02, f.bytes / max)})`;
       meter.append(fill);
       row.append(el('span', 'name mono', f.name), meter, el('span', 'size', formatBytes(f.bytes)));
       content.append(row);
@@ -676,10 +822,10 @@ async function viewCleanup(force) {
   }
 }
 
-async function viewHistory() {
+async function viewHistory(force, keep, token) {
   loading('Reading package history…');
   const res = await api.history();
-  if (current !== 'history') return;
+  if (current !== 'history' || (token != null && token !== renderSeq)) return;
   content.replaceChildren();
   if (!res.ok || !res.entries.length) {
     content.append(el('div', 'empty', 'No package history is readable on this system.'));
@@ -743,8 +889,10 @@ function render(force = false, keep = false) {
   const views = { overview: viewOverview, installed: viewInstalled, search: viewSearch,
     updates: viewUpdates, cleanup: viewCleanup, history: viewHistory,
     guide: viewGuide, pro: viewPro };
-  Promise.resolve(views[current](force, keep)).catch(e => {
-    content.replaceChildren(notice(`Unexpected error: ${String(e && e.message || e)}`, 'red'));
+  const token = ++renderSeq;
+  return Promise.resolve(views[current](force, keep, token)).catch(e => {
+    if (token === renderSeq)
+      content.replaceChildren(notice(`Unexpected error: ${String(e && e.message || e)}`, 'red'));
   });
 }
 
@@ -829,4 +977,9 @@ function backLawWatch(bridge, check) {
   setInterval(tick, 600);
 }
 
-backLawWatch(window.packageForge, () => ({}));
+backLawWatch(window.packageForge, () => ({
+  running: uiBusy > 0,
+  detail: uiBusy > 0
+    ? 'A package preview or operation is in progress. Exiting now stops it; a change already running through the administrator prompt can leave packages needing repair.'
+    : '',
+}));
