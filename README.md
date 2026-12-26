@@ -73,9 +73,12 @@ See [GUIDE.md](GUIDE.md). The same guide is available inside the app.
 
 ## Pro and sponsor
 
-A Pro and sponsor path is reserved in the architecture (entitlements and
-license-key activation). No payment, checkout, wallet, or activation is
-active in this release, and the free application is not blocked.
+A Pro path is reserved in the architecture (entitlements and license-key
+activation). No Pro checkout or license activation is active in this
+release, and the free application is not blocked. You can support A.R.J
+voluntarily through the coffee icon in the app, which opens the official
+donate page: https://arj-donate.pages.dev. No feature is locked behind a
+donation.
 
 ## License
 
@@ -86,6 +89,12 @@ Proprietary A.R.J License. See [LICENSE](LICENSE).
 A verified bug reporter may opt in to be credited by chosen display name
 and GitHub profile as a development contributor. A.R.J remains the owner.
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+## Version 1.0.3 — A.R.J links update
+
+Three circular A.R.J link icons (GitHub, A.R.J apps home, and the coffee
+donate icon) now sit in the menu footer above © A.R.J, with no bottom
+footer bar. You can support A.R.J voluntarily through the coffee icon in the app, which opens the official donate page: https://arj-donate.pages.dev. No feature is locked behind a donation.
 
 ## Version 1.0.2 — hardening update
 
@@ -117,7 +126,7 @@ with stronger wording when unsaved changes or a running operation would
 be lost, and a confirmed exit stops helper processes so no zombie or
 orphaned processes remain. Saved data and settings are preserved.
 
-Download PackageForge 1.0.2 (AppImage or .deb, Linux x86_64, unsigned) from
+Download PackageForge 1.0.3 (AppImage or .deb, Linux x86_64, unsigned) from
 the official releases page:
 https://github.com/ARJ-CODEX/packageforge/releases — verify your download
 against the published `SHA256SUMS` before installing.

@@ -13,7 +13,7 @@ const VIEWS = [
   ['cleanup', 'Cleanup', 'Orphans, residual config, cache'],
   ['history', 'History', 'Recent package transactions'],
   ['guide', 'Guide', 'How PackageForge works'],
-  ['pro', 'Pro & Sponsor', 'Planned, not active'],
+  ['pro', 'Pro & Sponsor', 'Free app, support A.R.J'],
 ];
 let current = 'overview';
 let historyStack = [];
@@ -394,7 +394,6 @@ async function viewOverview(force, keep, token) {
       const r = await api.exportReport();
       toast(r.ok ? `Report saved to ${r.path}` : r.error);
     }),
-    btn('Open A.R.J on GitHub', 'ghost', () => api.openHomepage()),
   );
   content.append(toolbar);
   if (d.oldKernels.length) {
@@ -872,17 +871,12 @@ function viewPro() {
   const pro = el('div', 'card');
   pro.append(el('h3', null, 'Pro (planned)'), el('div', 'big', 'Not active'),
     el('p', null, 'The architecture reserves feature entitlements and license-key activation ' +
-      'for a future Pro path. No payment, checkout, wallet, or activation exists in this ' +
-      'release, and nothing asks for payment.'));
+      'for a future Pro path. No Pro checkout or license activation exists in this release.'));
   const sponsor = el('div', 'card');
-  sponsor.append(el('h3', null, 'Sponsor (planned)'), el('div', 'big', 'Not active'),
-    el('p', null, 'Sponsor details will be published by A.R.J when they exist. This build ' +
-      'contains no wallet address and no donation or payment link.'));
+  sponsor.append(el('h3', null, 'Sponsor'), el('div', 'big', 'Available'),
+    el('p', null, 'You can support A.R.J voluntarily through the coffee icon in this app, which opens the official donate page. No feature is locked behind a donation.'));
   grid.append(free, pro, sponsor);
   content.append(grid);
-  const toolbar = el('div', 'toolbar');
-  toolbar.append(btn('Open A.R.J on GitHub', 'ghost', () => api.openHomepage()));
-  content.append(toolbar);
 }
 
 function render(force = false, keep = false) {

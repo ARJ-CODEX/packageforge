@@ -1,6 +1,6 @@
 # PackageForge User Guide
 
-Version 1.0.2. Download: https://github.com/ARJ-CODEX/packageforge/releases
+Version 1.0.3. Download: https://github.com/ARJ-CODEX/packageforge/releases
 
 PackageForge by A.R.J is a native Ubuntu and Linux desktop application
 (AppImage and .deb) that helps you understand and safely manage the packages
@@ -122,11 +122,12 @@ tools when you confirm a list refresh, install, or upgrade.
 ## Pro and sponsor
 
 The free application is complete for package inspection and safe,
-preview-first changes. A Pro and sponsor path is planned in the
-architecture (feature entitlements and license-key activation), but no
-payment, checkout, wallet, or license activation is active in this release,
-and no feature is blocked waiting for it. Sponsor details will be published
-by A.R.J when they exist; nothing in this build asks for payment.
+preview-first changes. A Pro path is planned in the architecture (feature
+entitlements and license-key activation), but no Pro checkout or license
+activation is active in this release, and no feature is blocked waiting for
+it. You can support A.R.J voluntarily through the coffee icon in the app,
+which opens the official donate page: https://arj-donate.pages.dev. No
+feature is locked behind a donation.
 
 ## Accessibility and display
 
