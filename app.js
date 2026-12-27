@@ -846,7 +846,7 @@ function viewGuide() {
   content.replaceChildren();
   const wrap = el('div', 'guide');
   wrap.append(el('p', null,
-    'The same guide is published as GUIDE.md with the application. PackageForge by A.R.J.'));
+    'The same guide is published as GUIDE.md with the application.'));
   for (const section of window.PACKAGEFORGE_GUIDE || []) {
     wrap.append(el('h3', null, section.title));
     for (const block of section.blocks) {

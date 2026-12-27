@@ -455,7 +455,7 @@ async function exportReport() {
   const installed = await collectInstalled();
   const osRelease = await readText('/etc/os-release');
   const report = {
-    generatedBy: 'PackageForge by A.R.J', generatedAt: new Date().toISOString(),
+    generatedBy: 'PackageForge', generatedAt: new Date().toISOString(),
     os: (osRelease.match(/^PRETTY_NAME="?([^"\n]+)/m) || [])[1] || 'Linux',
     summary: installed.summary,
     packages: installed.packages.map(p => ({ name: p.name, version: p.version,

@@ -1,6 +1,6 @@
 # PackageForge User Guide
 
-Version 1.0.3. Download: https://github.com/ARJ-CODEX/packageforge/releases
+Version 1.0.4. Download: https://github.com/ARJ-CODEX/packageforge/releases
 
 PackageForge by A.R.J is a native Ubuntu and Linux desktop application
 (AppImage and .deb) that helps you understand and safely manage the packages

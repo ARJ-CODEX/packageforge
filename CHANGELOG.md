@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 — 2026-12-27
+
+- Removed the redundant author label from the interface; the A.R.J link
+  icons and © A.R.J remain in the menu footer.
+- Existing settings and user data are preserved.
+
 ## 1.0.3
 
 - A.R.J links update: three circular icons (GitHub, A.R.J apps home,

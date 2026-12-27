@@ -1,5 +1,5 @@
 'use strict';
-/* PackageForge 1.0.3 in-app guide, generated from GUIDE.md so the two never drift. */
+/* PackageForge 1.0.4 in-app guide, generated from GUIDE.md so the two never drift. */
 window.PACKAGEFORGE_GUIDE = [
  {
   "title": "Safety model, in one page",
